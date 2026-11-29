@@ -32,6 +32,8 @@ class ConceptEntry(_Frozen):
     labels: dict[str, list[str]] = Field(default_factory=dict[str, list[str]])
     alt_labels: dict[str, list[str]] = Field(default_factory=dict[str, list[str]])
     definition: str | None = None
+    # OpenMetadata/Lakeloom fully qualified name, when the ontology carries one.
+    fqn: str | None = None
     patterns: list[Pattern]
     # Labels too short to match on their own (e.g. "A"); reported by the quality report.
     unmatchable_labels: list[str] = Field(default_factory=list[str])

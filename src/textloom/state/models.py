@@ -85,6 +85,8 @@ class Profile(Base):
     quality_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     shapes_ttl: Mapped[str | None] = mapped_column(Text, nullable=True)
     context_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Newest release seen at the source when this profile was loaded (guide signal G8).
+    latest_release: Mapped[str | None] = mapped_column(String(200), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -221,3 +223,70 @@ class BenchmarkRun(Base):
     metrics: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     report_md: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CandidateOccurrenceRow(Base):
+    """One candidate observation in one document of a job (input to the aggregation)."""
+
+    __tablename__ = "candidate_occurrences"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), index=True)
+    job_document_id: Mapped[int] = mapped_column(
+        ForeignKey("job_documents.id", ondelete="CASCADE"), index=True
+    )
+    document: Mapped[str] = mapped_column(String(2000))
+    key: Mapped[str] = mapped_column(String(40), index=True)
+    kind: Mapped[str] = mapped_column(String(20))
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON)
+
+
+class CandidateRow(Base):
+    """A candidate aggregated over a job's documents (FR-CAN-04)."""
+
+    __tablename__ = "candidates"
+    __table_args__ = (UniqueConstraint("job_id", "key"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), index=True)
+    workspace_id: Mapped[str] = mapped_column(String(64), index=True)
+    key: Mapped[str] = mapped_column(String(40), index=True)
+    kind: Mapped[str] = mapped_column(String(20), index=True)
+    stage: Mapped[str] = mapped_column(String(20))
+    label: Mapped[str] = mapped_column(String(2000))
+    confidence: Mapped[float] = mapped_column(Float)
+    support_documents: Mapped[int] = mapped_column(Integer)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON)
+
+
+class CandidateMark(Base):
+    """A review decision on a candidate, by a human (FR-CAN-06). Kept across jobs by key;
+    the latest row per (workspace, key) is the current mark."""
+
+    __tablename__ = "candidate_marks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    workspace_id: Mapped[str] = mapped_column(String(64), index=True)
+    key: Mapped[str] = mapped_column(String(40), index=True)
+    mark: Mapped[str] = mapped_column(String(20))
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    principal: Mapped[str] = mapped_column(String(200))
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Submission(Base):
+    """A Lakeloom draft proposal created from accepted candidates (FR-OUT-03, FR-OUT-05)."""
+
+    __tablename__ = "submissions"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(String(64), index=True)
+    job_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    model: Mapped[str] = mapped_column(String(100))
+    proposal_id: Mapped[str] = mapped_column(String(200), index=True)
+    # draft | submitted | changes_requested | applied | apply_failed | rejected | discarded
+    status: Mapped[str] = mapped_column(String(30), default="draft")
+    keys: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    detail: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

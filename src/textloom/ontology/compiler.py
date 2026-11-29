@@ -40,6 +40,7 @@ COMPILER_VERSION = "0.1.0"
 MIN_LABEL_LENGTH = 2  # shorter labels ("A") cannot be matched on their own
 SHORT_LABEL_LENGTH = 4  # labels up to this length, and acronyms, match with exact case
 QUDT = Namespace("http://qudt.org/schema/qudt/")
+OM_FQN = URIRef("https://open-metadata.org/ontology/fullyQualifiedName")
 IGNORED_NAMESPACES: tuple[str, ...] = tuple(
     str(ns) for ns in (RDF, RDFS, OWL, SKOS, XSD, SH, DCTERMS, PROV)
 )
@@ -255,6 +256,7 @@ def compile_profile(bundle: OntologyBundle, overrides: Overrides | None = None) 
                 labels=_by_lang([*pref, *rdfs_label]),
                 alt_labels=_by_lang(alt),
                 definition=_first_text(g, node, SKOS.definition, RDFS.comment),
+                fqn=_first_text(g, node, OM_FQN),
                 patterns=sorted(patterns.values(), key=lambda p: (p.lower, p.lang or "", p.kind)),
                 unmatchable_labels=sorted(unmatchable),
                 parents=parent_edges.get(iri, []),

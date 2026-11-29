@@ -28,6 +28,8 @@ STATE_CHANGING = {
     "cancel_job",
     "export_results",
     "run_benchmark",
+    "mark_candidates",
+    "submit_to_lakeloom",
 }
 EXPECTED_TOOLS = STATE_CHANGING | {
     "get_next_steps",
@@ -39,6 +41,8 @@ EXPECTED_TOOLS = STATE_CHANGING | {
     "list_facts",
     "get_evidence",
     "compare_runs",
+    "list_candidates",
+    "get_submissions",
 }
 
 

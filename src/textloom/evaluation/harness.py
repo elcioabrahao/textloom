@@ -63,7 +63,9 @@ def system_spec(system: str) -> dict[str, Any]:
         return _RULES
     preset = {"hybrid": "balanced", "hybrid+adjudicator": "balanced+adjudicator"}[system]
     p = PRESETS[preset]
-    return {"stages": p.stages, "thresholds": p.thresholds, "options": dict(p.options)}
+    # Candidates do not affect extraction metrics: leave them out so runs stay comparable.
+    stages = [s for s in p.stages if s != "candidates"]
+    return {"stages": stages, "thresholds": p.thresholds, "options": dict(p.options)}
 
 
 def config_hash(system: str) -> str:

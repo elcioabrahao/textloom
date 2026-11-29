@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 from textloom.config import Settings
 from textloom.ontology.loaders import Loader, ResourceReader, loader_for, mcp_resource_reader
@@ -24,6 +25,8 @@ class Services:
     db: Database
     storage: Storage
     reader_factory: Callable[[Settings], ResourceReader] = field(default=mcp_resource_reader)
+    # Opens an MCP client to Lakeloom for proposals; None = Streamable HTTP from settings.
+    lakeloom_factory: Any = None
 
     @classmethod
     def from_settings(

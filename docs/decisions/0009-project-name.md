@@ -1,6 +1,6 @@
 # 0009. Project name (Q-1)
 
-- Status: proposed
+- Status: accepted (2026-11-29, by the project owner)
 - Date: 2026-11-29
 - Requirements: Q-1, NFR-OSS-01
 
@@ -15,12 +15,12 @@ Q-1: keep "Textloom" if free on PyPI and GitHub, otherwise choose at M0. On 2026
   free.
 - Free on PyPI at that date: `textloom-kg`, `textloom-nlp`, `ontoloom`, `loomtext`.
 
-## Decision (proposed, needs the owner)
+## Decision
 
 Keep **Textloom** as the project and import name (`import textloom`, CLI `textloom`), and
-publish the distribution as **`textloom-kg`** on PyPI. The repository is
-`elcioabrahao/textloom`. Until the owner decides, `pyproject.toml` keeps `name = "textloom"`
-(nothing is published before M3).
+publish the distribution as **`textloom-kg`** on PyPI (`pip install textloom-kg`). The
+repository is `elcioabrahao/textloom`. `textloom-kg` was still free on PyPI on 2026-11-29.
+Nothing is published before M3.
 
 ## Consequences
 

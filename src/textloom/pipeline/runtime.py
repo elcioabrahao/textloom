@@ -52,6 +52,8 @@ class Context:
     values: list[ValueMention] = field(default_factory=list[ValueMention])
     relations: list[RelationCandidate] = field(default_factory=list[RelationCandidate])
     facts: list[Fact] = field(default_factory=list[Fact])
+    candidates: list[Any] = field(default_factory=list[Any])  # candidates.model.Occurrence
+    stats: dict[str, Any] = field(default_factory=dict[str, Any])
     timings: dict[str, float] = field(default_factory=dict[str, float])
     llm_tokens: dict[str, int] = field(default_factory=dict[str, int])
     notes: list[str] = field(default_factory=list[str])
@@ -139,7 +141,7 @@ class Pipeline:
             if name not in available:
                 raise NotFoundError(
                     f"pipeline stage {name!r} is not installed",
-                    hint="Install the worker extra (textloom[nlp]) or remove the stage.",
+                    hint="Install the worker extra (textloom-kg[nlp]) or remove the stage.",
                 )
             stages.append(available[name](loader=loader, options=options or {}))
         return cls(stages, thresholds)

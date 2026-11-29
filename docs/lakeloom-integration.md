@@ -22,13 +22,19 @@ Textloom authenticates to Lakeloom as an **agent principal** (OAuth client crede
 scope `lakeloom:propose`). It creates **draft** proposals only. Agents cannot approve in
 Lakeloom (FR-REV-01 there) and Textloom never calls `review_proposal`.
 
-| Candidate kind (Textloom) | Lakeloom tool (as of v0.1.1) | Notes |
+Verified against Lakeloom `1519e8c` and its running dev stack on 2026-11-29 (ADR 0016):
+
+| Candidate kind (Textloom) | Lakeloom tool | Arguments Textloom sends |
 | --- | --- | --- |
-| New term | `propose_add_concepts` | Definition left empty; definitional passages go in the rationale for the specialist |
-| Synonym | `propose_change` (update concept alt labels) | Verify the operation schema with `tools/list` |
-| Broader/narrower | `propose_add_hierarchy` | |
-| Related | `propose_add_relation` | |
-| Scope note from evidence | `propose_add_scope_note` | Optional |
+| New term (or new child of a known concept) | `propose_add_concepts` | `model`, `terms[{name, broader?}]` (name matches `^[A-Za-z][A-Za-z0-9_ ]{0,127}$`; no definition), `note` (provenance); at most 50 terms per proposal |
+| Known child under a known parent | `propose_add_relation` | `model`, `source`, `target`, `relation: "broader"`, `note` |
+| Association between known concepts | `propose_add_relation` | `relation: "related"` |
+| Synonym of a known concept | `propose_change` | `proposal_id` (first draft of the batch or an open Textloom draft), `operations[{op: "add_synonym", concept_fqn, synonym}]`, at most 200 per call |
+| Submit for review (only on the user's request) | `submit_proposal` | `proposal_id` |
+| Track state | `get_proposal` | `proposal_id`; states `draft, submitted, changes_requested, applied, apply_failed, rejected, discarded` |
+
+Concepts are referred to by FQN (`om:fullyQualifiedName`, e.g. `cigars.Wrapper Colors.Maduro`)
+when the ontology has it. Textloom's Lakeloom session refuses `review_proposal`.
 
 Then:
 
@@ -62,7 +68,14 @@ Text quoted from documents is untrusted; Lakeloom already renders such text as q
 3. Optional `import_candidates` tool accepting Textloom's candidate CSV as one reviewable
    draft (dry run first), similar to Lakeloom's `import_model`.
 
-Open these as issues on the Lakeloom repository when Textloom reaches M2.
+4. A way to open an empty draft (or a `propose_add_synonyms` tool): today synonyms of
+   existing concepts can only be appended to an existing draft with `propose_change`.
+5. A `textloom-agent` client in the dev realm (`deploy/compose/keycloak-realm.json`): same
+   as `lakeloom-agent` (client credentials, default scopes `lakeloom:read lakeloom:propose`,
+   audience mapper `audience-lakeloom`) and **no optional scopes**, so it can never obtain
+   `lakeloom:review`, `publish` or `admin`.
+
+Open these as issues on the Lakeloom repository (M2).
 
 ## 4. Running both locally
 

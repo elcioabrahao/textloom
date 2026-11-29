@@ -21,7 +21,9 @@ from textloom.core.next_steps import (
     GuideResult,
     JobState,
     OntologyState,
+    ReviewState,
     SetupState,
+    SubmissionState,
     WorkspaceState,
     next_hint,
     next_steps,
@@ -39,6 +41,7 @@ from textloom.state.models import (
     Job,
     JobDocument,
     Preview,
+    Submission,
     utcnow,
 )
 from textloom.state.models import Profile as ProfileRow
@@ -197,7 +200,39 @@ def gather_workspace(services: Services, ref: str) -> WorkspaceState:
             changed_documents=changed,
             hours_since_refresh=hours,
             benchmark=_benchmark_state(services, ws.preset, s),
+            review=_review_state(services, ws.id),
+            submissions=[
+                SubmissionState(proposal_id=x.proposal_id, status=x.status, candidates=len(x.keys))
+                for x in s.scalars(
+                    select(Submission)
+                    .where(Submission.workspace_id == ws.id)
+                    .order_by(Submission.created_at)
+                )
+            ],
+            lakeloom_model=_lakeloom_model(services, ws.ontology_source),
+            release=row.release if row else None,
+            latest_release=row.latest_release if row else None,
         )
+
+
+def _review_state(services: Services, ws_id: str) -> ReviewState:
+    from textloom.core.review import review_state
+
+    r = review_state(services, ws_id)
+    return ReviewState(
+        candidates=r["candidates"],
+        unmarked=r["unmarked"],
+        accepted_unsubmitted=r["accepted_unsubmitted"],
+        marks=r["marks"],
+    )
+
+
+def _lakeloom_model(services: Services, source: str) -> str | None:
+    cfg = services.settings.file_config
+    src = cfg.ontology_source(source)
+    if src is not None and src.kind == "lakeloom":
+        return src.model
+    return cfg.lakeloom.default_model
 
 
 def _aware(dt: datetime) -> datetime:

@@ -7,12 +7,14 @@ and resource names come from configuration; Textloom never calls ``review_propos
 from __future__ import annotations
 
 import base64
-from typing import Any
+from collections.abc import AsyncGenerator, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from typing import Any, cast
 
 import httpx
 
 from textloom.config import Settings
-from textloom.errors import UpstreamUnavailableError
+from textloom.errors import ForbiddenError, UpstreamUnavailableError, ValidationError
 
 
 async def client_credentials_token(settings: Settings) -> str | None:
@@ -72,3 +74,98 @@ async def read_resource(settings: Settings, url: str, uri: str) -> bytes | None:
             f"Lakeloom at {url} is unreachable: {type(exc).__name__}",
             hint="Check that Lakeloom is running; the operator should check lakeloom.mcp_url.",
         ) from exc
+
+
+# --------------------------------------------------------------------------- proposals (M2)
+
+ClientFactory = Callable[[], AbstractAsyncContextManager[Any]]
+REQUIRED_TOOLS = (
+    "propose_add_concepts",
+    "propose_add_relation",
+    "propose_change",
+    "submit_proposal",
+    "get_proposal",
+)
+
+
+def http_client_factory(settings: Settings) -> ClientFactory:
+    """An MCP client to Lakeloom over Streamable HTTP, as the agent principal."""
+    cfg = settings.file_config.lakeloom
+    url = cfg.mcp_url or settings.lakeloom_url
+    if not url:
+        raise UpstreamUnavailableError(
+            "no Lakeloom endpoint is configured",
+            hint="The operator should set lakeloom.mcp_url (or TEXTLOOM_LAKELOOM_URL).",
+        )
+
+    @asynccontextmanager
+    async def connect() -> AsyncGenerator[Any]:
+        import httpx2
+        from mcp.client import Client
+        from mcp.client.streamable_http import streamable_http_client
+
+        token = await client_credentials_token(settings)
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        try:
+            async with (
+                httpx2.AsyncClient(headers=headers, timeout=120) as http,
+                Client(streamable_http_client(url, http_client=http)) as client,
+            ):
+                yield client
+        except (OSError, httpx2.HTTPError) as exc:
+            raise UpstreamUnavailableError(
+                f"Lakeloom at {url} is unreachable: {type(exc).__name__}",
+                hint="Check that Lakeloom is running; the operator should check lakeloom.mcp_url.",
+            ) from exc
+
+    return connect
+
+
+class LakeloomSession:
+    """Calls Lakeloom tools by their configured names; never ``review_proposal``."""
+
+    def __init__(self, client: Any, tools: dict[str, str]) -> None:
+        self._client = client
+        self._tools = tools
+
+    async def verify(self) -> None:
+        listed = {t.name for t in (await self._client.list_tools()).tools}
+        missing = [k for k in REQUIRED_TOOLS if self._tools.get(k, k) not in listed]
+        if missing:
+            raise UpstreamUnavailableError(
+                f"Lakeloom does not offer {missing} under the configured names",
+                hint="The operator should map the tool names in lakeloom.tools "
+                "(check Lakeloom's tools/list).",
+            )
+
+    async def call(self, key: str, args: dict[str, Any]) -> dict[str, Any]:
+        if key == "review_proposal":  # defence in depth: Textloom never reviews (ADR 0002)
+            raise ForbiddenError(
+                "Textloom never reviews proposals", hint="A human reviewer approves in Lakeloom."
+            )
+        result = await self._client.call_tool(self._tools.get(key, key), args)
+        data = dict(result.structured_content or {})
+        if result.is_error:
+            text = "".join(getattr(c, "text", "") for c in result.content)
+            code = str(data.get("error") or data.get("code") or "upstream_error")
+            message = str(data.get("message") or text)[:500]
+            hint = str(data.get("hint") or "See Lakeloom's message.")
+            if code in ("validation_error", "conflict", "not_found", "forbidden"):
+                raise ValidationError(
+                    f"Lakeloom refused {key}: {message}",
+                    hint=hint,
+                    details={"lakeloom_error": code},
+                )
+            raise UpstreamUnavailableError(f"Lakeloom error in {key}: {message}", hint=hint)
+        return data
+
+
+def proposal_id_of(data: dict[str, Any]) -> str:
+    proposal: object = data.get("proposal")
+    nested = cast(dict[str, Any], proposal) if isinstance(proposal, dict) else {}
+    pid = data.get("proposal_id") or nested.get("id")
+    if not pid:
+        raise UpstreamUnavailableError(
+            "Lakeloom returned no proposal id", hint="Check Lakeloom's version and tool contract."
+        )
+    return str(pid)

@@ -332,14 +332,17 @@ def register(server: MCPServer[Any], services: Services) -> None:
         workspace: str,
         destination: str,
         format: str = "turtle",
+        what: str = "facts",
         include: list[str] | None = None,
         job: str | None = None,
         confirm_token: str | None = None,
     ) -> CallToolResult:
         principal = require_scope("textloom:run")
-        if format not in ("turtle", "jsonld"):
+        allowed = {"facts": ("turtle", "jsonld"), "candidates": ("json", "csv")}
+        if what not in allowed or format not in allowed[what]:
             raise ValidationError(
-                "format must be turtle or jsonld", hint="Use format: turtle (facts.ttl) or jsonld."
+                f"cannot export {what} as {format}",
+                hint="Facts: format turtle or jsonld. Candidates: format json or csv.",
             )
         dest = next(
             (d for d in services.settings.file_config.exports if d.name == destination), None
@@ -352,41 +355,56 @@ def register(server: MCPServer[Any], services: Services) -> None:
             )
         row = _job_or_latest(services, workspace, job)
         statuses = tuple(sorted(include or ["valid"]))
-        with services.db.session() as s:
-            facts = [f for f in jobs.job_facts(s, row.id) if f.status in statuses]
-            prow = s.get(ProfileRow, row.profile_id)
-            context = prow.context_json.encode() if prow and prow.context_json else None
-        ext = "ttl" if format == "turtle" else "jsonld"
-        target = f"{dest.uri.rstrip('/')}/{row.workspace_id}/{row.id}.{ext}"
+        ext = {"turtle": "ttl", "jsonld": "jsonld", "json": "json", "csv": "csv"}[format]
+        suffix = "" if what == "facts" else "-candidates"
+        target = f"{dest.uri.rstrip('/')}/{row.workspace_id}/{row.id}{suffix}.{ext}"
+        facts: list[Fact] = []
+        context: bytes | None = None
+        if what == "candidates":
+            from textloom.outputs.candidates import candidates_csv, candidates_json
+
+            payload = (candidates_json if format == "json" else candidates_csv)(
+                services, row.workspace_id
+            )
+            count = payload.count("\n") - 1 if format == "csv" else payload.count('"key"')
+        else:
+            with services.db.session() as s:
+                facts = [f for f in jobs.job_facts(s, row.id) if f.status in statuses]
+                prow = s.get(ProfileRow, row.profile_id)
+                context = prow.context_json.encode() if prow and prow.context_json else None
+            count = len(facts)
+            payload = ""
         args = {
             "workspace": row.workspace_id,
             "job": row.id,
             "destination": destination,
             "format": format,
+            "what": what,
             "include": list(statuses),
         }
-        fingerprint = {"facts": len(facts), "job_status": row.status}
+        fingerprint = {"items": count, "job_status": row.status}
         if confirm_token is None:
             token = confirm.issue("export_results", args, fingerprint)
             return ok(
-                f"Preview: {len(facts)} fact(s) as {format} to {target}. Ask the user, "
+                f"Preview: {count} {what} as {format} to {target}. Ask the user, "
                 "then call again with confirm_token.",
                 {
-                    "preview": {"facts": len(facts), "target": target},
+                    "preview": {"items": count, "what": what, "target": target},
                     "confirm_token": token,
                     "confirmed": False,
                 },
             )
         confirm.verify(confirm_token, "export_results", args, fingerprint)
-        graph = facts_graph(
-            facts,
-            job_id=row.id,
-            workspace=row.workspace_id,
-            profile_hash=row.profile_hash,
-            models=jobs.models_for_job(row, services),
-            include=statuses,
-        )
-        payload = to_turtle(graph) if format == "turtle" else to_jsonld(graph, context)
+        if what == "facts":
+            graph = facts_graph(
+                facts,
+                job_id=row.id,
+                workspace=row.workspace_id,
+                profile_hash=row.profile_hash,
+                models=jobs.models_for_job(row, services),
+                include=statuses,
+            )
+            payload = to_turtle(graph) if format == "turtle" else to_jsonld(graph, context)
         opened: Any = fsspec.open(  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
             target, "w", encoding="utf-8", auto_mkdir=True
         )
@@ -395,10 +413,10 @@ def register(server: MCPServer[Any], services: Services) -> None:
         with services.db.session() as s:
             from textloom.state.db import audit
 
-            audit(s, principal.id, "export_results", target, facts=len(facts), format=format)
+            audit(s, principal.id, "export_results", target, items=count, what=what, format=format)
         return ok(
-            f"Exported {len(facts)} fact(s) to {target}.",
-            {"target": target, "facts": len(facts), "confirmed": True},
+            f"Exported {count} {what} to {target}.",
+            {"target": target, "items": count, "facts": count, "confirmed": True},
             hint_after(services, workspace),
         )
 

@@ -104,6 +104,19 @@ class BenchmarkState(_M):
     regression: dict[str, Any] | None = None
 
 
+class ReviewState(_M):
+    candidates: int = 0
+    unmarked: int = 0
+    accepted_unsubmitted: int = 0
+    marks: dict[str, int] = Field(default_factory=dict[str, int])
+
+
+class SubmissionState(_M):
+    proposal_id: str
+    status: str
+    candidates: int = 0
+
+
 class WorkspaceState(_M):
     id: str
     name: str
@@ -118,6 +131,11 @@ class WorkspaceState(_M):
     changed_documents: int = 0
     hours_since_refresh: float | None = None
     benchmark: BenchmarkState | None = None
+    review: ReviewState | None = None
+    submissions: list[SubmissionState] = Field(default_factory=list[SubmissionState])
+    lakeloom_model: str | None = None
+    release: str | None = None
+    latest_release: str | None = None
 
     @property
     def current_job(self) -> JobState | None:
@@ -171,8 +189,12 @@ def detect_stage(ws: WorkspaceState | None) -> Stage:
     job = ws.current_job
     if job is None or job.status == "failed":
         return "extract"
-    if job.facts.get("needs_review", 0) > 0:
+    rv = ws.review
+    if job.facts.get("needs_review", 0) > 0 or (rv is not None and rv.unmarked > 0):
         return "review"
+    waiting = any(s.status in ("draft", "submitted", "changes_requested") for s in ws.submissions)
+    if (rv is not None and rv.accepted_unsubmitted > 0) or waiting:
+        return "submit"
     return "maintain"
 
 
@@ -657,6 +679,154 @@ def detect_g7_facts(ws: WorkspaceState, _t: GuideThresholds) -> list[Step]:
     ]
 
 
+def detect_g7_candidates(ws: WorkspaceState, _t: GuideThresholds) -> list[Step]:
+    """G7, candidates part (tier 2): candidates nobody has decided on yet."""
+    rv = ws.review
+    if ws.current_job is None or rv is None or rv.unmarked == 0:
+        return []
+    return [
+        Step(
+            id="G7-review-candidates",
+            signal="G7",
+            title="Review the new terms and synonyms found in the documents",
+            why=(
+                "Each suggestion comes with the passages it was found in. A specialist "
+                "accepts, rejects (with a reason) or defers it; accepted ones can go to "
+                "Lakeloom as proposals."
+            ),
+            tier=2,
+            impact="high",
+            effort=2,
+            who="review",
+            reach=rv.unmarked,
+            tool="list_candidates",
+            args={"workspace": ws.name, "mark": "unmarked"},
+            evidence={"unmarked": rv.unmarked, "candidates": rv.candidates},
+        )
+    ]
+
+
+def detect_g5(ws: WorkspaceState, _t: GuideThresholds) -> list[Step]:
+    """G5 (tier 2): accepted candidates not yet sent to Lakeloom."""
+    rv = ws.review
+    if rv is None or rv.accepted_unsubmitted == 0:
+        return []
+    args: dict[str, Any] = {"workspace": ws.name}
+    if ws.lakeloom_model:
+        args["model"] = ws.lakeloom_model
+    return [
+        Step(
+            id="G5-send-to-lakeloom",
+            signal="G5",
+            title="Send the accepted suggestions to Lakeloom as drafts",
+            why=(
+                "They become draft proposals with the source passages attached. "
+                "Nothing changes in the model until a reviewer approves in Lakeloom."
+            ),
+            tier=2,
+            impact="high",
+            effort=1,
+            who="submit",
+            reach=rv.accepted_unsubmitted,
+            tool="submit_to_lakeloom",
+            args=args,
+            evidence={"accepted_unsubmitted": rv.accepted_unsubmitted},
+        )
+    ]
+
+
+def detect_g6(ws: WorkspaceState, _t: GuideThresholds) -> list[Step]:
+    """G6 (tier 2): Lakeloom proposals from this workspace waiting for someone."""
+    steps: list[Step] = []
+    drafts = [s for s in ws.submissions if s.status == "draft"]
+    waiting = [s for s in ws.submissions if s.status == "submitted"]
+    changes = [s for s in ws.submissions if s.status == "changes_requested"]
+    if drafts:
+        steps.append(
+            Step(
+                id="G6-submit-drafts",
+                signal="G6",
+                title="Submit the Lakeloom drafts for review",
+                why="The drafts exist in Lakeloom but no reviewer sees them until they are "
+                "submitted. Use Lakeloom's submit_proposal (or submit_to_lakeloom with submit).",
+                tier=2,
+                impact="high",
+                effort=1,
+                who="submit",
+                reach=len(drafts),
+                tool="lakeloom:submit_proposal",
+                args={"proposal_id": drafts[0].proposal_id},
+                evidence={"drafts": [s.proposal_id for s in drafts]},
+            )
+        )
+    if changes:
+        steps.append(
+            Step(
+                id="G6-changes-requested",
+                signal="G6",
+                title="A Lakeloom reviewer asked for changes",
+                why="Read the reviewer's note in Lakeloom and revise the proposal there.",
+                tier=2,
+                impact="high",
+                effort=2,
+                who="submit",
+                reach=len(changes),
+                tool="lakeloom:get_proposal",
+                args={"proposal_id": changes[0].proposal_id},
+                evidence={"proposals": [s.proposal_id for s in changes]},
+            )
+        )
+    if waiting:
+        steps.append(
+            Step(
+                id="G6-waiting-review",
+                signal="G6",
+                title="Proposals are waiting for a Lakeloom reviewer",
+                why="A person with review rights in Lakeloom decides; check back later.",
+                tier=2,
+                impact="medium",
+                effort=1,
+                who="review",
+                reach=len(waiting),
+                tool="get_submissions",
+                args={"workspace": ws.name, "refresh": True},
+                evidence={"proposals": [s.proposal_id for s in waiting]},
+                actionable=False,
+            )
+        )
+    return steps
+
+
+def detect_g8(ws: WorkspaceState, _t: GuideThresholds) -> list[Step]:
+    """G8 (tier 3): a newer ontology release exists at the source."""
+    if not ws.latest_release or ws.latest_release == ws.release:
+        return []
+    from textloom.ontology.loaders import semver_key
+
+    if ws.release and semver_key(ws.latest_release) <= semver_key(ws.release):
+        return []
+    in_lakeloom = ws.ontology.kind == "lakeloom"
+    return [
+        Step(
+            id="G8-new-release",
+            signal="G8",
+            title="A newer version of the ontology is available",
+            why=(
+                "Results were produced with an older release. Reload it, preview, and re-run; "
+                "unchanged documents are reused."
+            ),
+            tier=3,
+            impact="high",
+            effort=1 if in_lakeloom else 2,
+            who="run" if in_lakeloom else "operator",
+            tool="load_ontology",
+            args={"workspace": ws.name},
+            evidence={"current": ws.release, "latest": ws.latest_release},
+            actionable=in_lakeloom,
+        )
+    ]
+
+
 def detect_g9(ws: WorkspaceState, t: GuideThresholds) -> list[Step]:
     """G9 (tier 3): documents changed since the last job; or the corpus was not refreshed for
     ``g9_refresh_hours`` (default 24)."""
@@ -819,7 +989,11 @@ DETECTORS: tuple[Detector, ...] = (
     detect_g3,
     detect_g4,
     detect_run,
+    detect_g5,
+    detect_g6,
     detect_g7_facts,
+    detect_g7_candidates,
+    detect_g8,
     detect_g9,
     detect_g10,
     detect_g11,
@@ -862,6 +1036,17 @@ def filter_goal(steps: Sequence[Step], goal: Goal) -> list[Step]:
 # --------------------------------------------------------------------------- deliverables
 
 
+def _has_candidates(ws: WorkspaceState | None) -> bool:
+    return ws is not None and ws.review is not None and ws.review.candidates > 0
+
+
+def _review_status(ws: WorkspaceState | None) -> Literal["ready", "partial", "unavailable"]:
+    rv = ws.review if ws is not None else None
+    if rv is None or not rv.candidates or rv.unmarked == rv.candidates:
+        return "unavailable"
+    return "ready" if rv.unmarked == 0 else "partial"
+
+
 def deliverables(ws: WorkspaceState | None) -> list[Deliverable]:
     """FR-GDE-07: what can already be handed to people."""
     profile_ready = ws is not None and ws.ontology.status == "ok"
@@ -901,16 +1086,20 @@ def deliverables(ws: WorkspaceState | None) -> list[Deliverable]:
         ),
         Deliverable(
             id="candidate-list",
-            title="New terms and synonyms for Lakeloom (CSV)",
-            status="unavailable",
-            why="Candidates come from an extraction job.",
-            tool="list_candidates",
+            title="New terms and synonyms for Lakeloom (CSV / JSON)",
+            status="ready" if _has_candidates(ws) else "unavailable",
+            why="From the last extraction job."
+            if _has_candidates(ws)
+            else "Candidates come from an extraction job.",
+            tool="export_results" if _has_candidates(ws) else "start_extraction_job",
         ),
         Deliverable(
             id="review-summary",
             title="What the specialist accepted or rejected",
-            status="unavailable",
-            why="Nothing has been reviewed yet.",
+            status=_review_status(ws),
+            why="Decisions recorded so far."
+            if _review_status(ws) != "unavailable"
+            else "Nothing has been reviewed yet.",
             tool="list_candidates",
         ),
         Deliverable(

@@ -23,6 +23,8 @@ from typing import Any, cast
 from sqlalchemy import and_, delete, or_, select, update
 from sqlalchemy.orm import Session
 
+from textloom.candidates.aggregate import CorpusStats, aggregate
+from textloom.candidates.model import Candidate, Occurrence
 from textloom.core.profiles import profile_from_row
 from textloom.core.services import Services, new_id
 from textloom.core.workspaces import get_workspace_row
@@ -31,7 +33,16 @@ from textloom.models_registry import registry_report
 from textloom.pipeline.model import Fact
 from textloom.pipeline.presets import get_preset
 from textloom.state.db import audit
-from textloom.state.models import Corpus, Document, FactRow, Job, JobDocument, utcnow
+from textloom.state.models import (
+    CandidateOccurrenceRow,
+    CandidateRow,
+    Corpus,
+    Document,
+    FactRow,
+    Job,
+    JobDocument,
+    utcnow,
+)
 from textloom.state.models import Profile as ProfileRow
 
 ACTIVE = ("queued", "running")
@@ -217,6 +228,19 @@ def _copy_facts(s: Session, prev_id: int, jd: JobDocument, job: Job) -> None:
                 payload=r.payload,
             )
         )
+    for o in s.scalars(
+        select(CandidateOccurrenceRow).where(CandidateOccurrenceRow.job_document_id == prev_id)
+    ):
+        s.add(
+            CandidateOccurrenceRow(
+                job_id=job.id,
+                job_document_id=jd.id,
+                document=o.document,
+                key=o.key,
+                kind=o.kind,
+                payload=o.payload,
+            )
+        )
     prev = s.get(JobDocument, prev_id)
     jd.state, jd.facts = "reused", len(rows)
     jd.stats = dict(prev.stats) if prev else {}
@@ -348,6 +372,20 @@ def process(services: Services, item_id: int, cache: PipelineCache) -> None:
         jd = s.get(JobDocument, item_id)
         assert jd is not None
         s.execute(delete(FactRow).where(FactRow.job_document_id == item_id))
+        s.execute(
+            delete(CandidateOccurrenceRow).where(CandidateOccurrenceRow.job_document_id == item_id)
+        )
+        for occ in ctx.candidates:
+            s.add(
+                CandidateOccurrenceRow(
+                    job_id=job_id,
+                    job_document_id=item_id,
+                    document=uri,
+                    key=occ.key(),
+                    kind=occ.kind,
+                    payload=occ.model_dump(mode="json"),
+                )
+            )
         for f in ctx.facts:
             s.add(
                 FactRow(
@@ -376,6 +414,11 @@ def process(services: Services, item_id: int, cache: PipelineCache) -> None:
             "timings": {k: round(v, 4) for k, v in ctx.timings.items()},
             "llm_tokens": ctx.llm_tokens,
             "classes": sorted({m.iri or m.entity_class or "" for m in ctx.mentions} - {""}),
+            "cooccurrence": {
+                "sentences_with_concepts": int(ctx.stats.get("sentences_with_concepts", 0)),
+                "concept_sentences": dict(ctx.stats.get("concept_sentences", {})),
+            },
+            "candidate_occurrences": len(ctx.candidates),
         }
         d = s.get(Document, doc_id)
         if d is not None:
@@ -494,13 +537,53 @@ def finalize_if_done(services: Services, job_id: str) -> None:
         if pending and job.status != "cancelled":
             return
         facts = list(s.scalars(select(FactRow).where(FactRow.job_id == job_id)))
-        job.report = build_report(items, facts, job)
+        candidates = aggregate_candidates(s, job, items)
+        job.report = {
+            **build_report(items, facts, job),
+            "candidates_by_kind": dict(Counter(c.kind for c in candidates)),
+        }
         job.counts = {"documents": dict(states), "facts": dict(Counter(f.status for f in facts))}
         if job.status != "cancelled":
             ok = states.get("done", 0) + states.get("reused", 0)
             failed = states.get("failed", 0)
             job.status = "succeeded" if failed == 0 else ("partial" if ok else "failed")
         job.finished_at = utcnow()
+
+
+def aggregate_candidates(s: Session, job: Job, items: list[JobDocument]) -> list[Candidate]:
+    """Aggregate the job's occurrences into candidates (FR-CAN-04)."""
+    prow = s.get(ProfileRow, job.profile_id)
+    profile = profile_from_row(prow) if prow is not None else None
+    s.execute(delete(CandidateRow).where(CandidateRow.job_id == job.id))
+    if profile is None:
+        return []
+    stats = CorpusStats()
+    for i in items:
+        stats.add(cast(dict[str, object], i.stats.get("cooccurrence") or {}))
+    observations = [
+        (o.document, Occurrence.model_validate(o.payload))
+        for o in s.scalars(
+            select(CandidateOccurrenceRow)
+            .where(CandidateOccurrenceRow.job_id == job.id)
+            .order_by(CandidateOccurrenceRow.id)
+        )
+    ]
+    candidates = aggregate(observations, stats, profile)
+    for c in candidates:
+        s.add(
+            CandidateRow(
+                job_id=job.id,
+                workspace_id=job.workspace_id,
+                key=c.key,
+                kind=c.kind,
+                stage=c.stage,
+                label=c.label,
+                confidence=c.confidence,
+                support_documents=c.support_documents,
+                payload=c.model_dump(mode="json"),
+            )
+        )
+    return candidates
 
 
 def build_report(items: list[JobDocument], facts: list[FactRow], job: Job) -> dict[str, Any]:

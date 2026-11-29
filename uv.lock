@@ -4865,7 +4865,7 @@ wheels = [
 ]
 
 [[package]]
-name = "textloom"
+name = "textloom-kg"
 version = "0.0.1"
 source = { editable = "." }
 default-groups = ["dev", "models"]

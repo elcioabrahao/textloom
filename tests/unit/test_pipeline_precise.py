@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import hashlib
 from pathlib import Path
 from typing import Any
@@ -23,11 +24,16 @@ from textloom.stages.parse_text import parse_text
 NS = "urn:textloom:test:entity/"
 
 
-@pytest.fixture(scope="module")
-def profile_and_shapes() -> tuple[Profile, str]:
+@functools.cache
+def _profile_and_shapes() -> tuple[Profile, str]:
     b = asyncio.run(FileLoader("t", str(SLICE), shapes_uri=str(SLICE_SHAPES)).load())
     assert b.shapes_bytes is not None
     return compile_profile(b), b.shapes_bytes.decode()
+
+
+@pytest.fixture(scope="module")
+def profile_and_shapes() -> tuple[Profile, str]:
+    return _profile_and_shapes()
 
 
 @pytest.fixture(scope="module")

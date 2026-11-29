@@ -187,10 +187,10 @@ of steps with the tool and arguments to call when the user agrees.
 | TC-6 | RDF: **rdflib**; validation **pyshacl**. |
 | TC-7 | Storage access: **fsspec** (with `s3fs`, `gcsfs`, `adlfs` as extras) or **obstore**; decide in an ADR at M0. |
 | TC-8 | Parsing: **Docling** (default). `unstructured` MAY be offered as a plugin. |
-| TC-9 | NLP: **spaCy** (core; chosen for its English pipeline, matchers and plugin system, not for language coverage), **GLiNER** (`gliner` package; core), **sentence-transformers** (core), **Stanza** (extra `textloom[stanza]`). Stanford **CoreNLP** only through an out-of-process adapter to a server the operator runs (GPL; never imported or shipped). |
+| TC-9 | NLP: **spaCy** (core; chosen for its English pipeline, matchers and plugin system, not for language coverage), **GLiNER** (`gliner` package; core), **sentence-transformers** (core), **Stanza** (extra `textloom-kg[stanza]`). Stanford **CoreNLP** only through an out-of-process adapter to a server the operator runs (GPL; never imported or shipped). |
 | TC-10 | Persistence: **SQLAlchemy 2** with SQLite (default) or PostgreSQL; **Alembic** migrations. |
 | TC-11 | Observability: **OpenTelemetry**; JSON logging. |
-| TC-12 | Heavy dependencies (torch, transformers, Docling models) live only in the worker extra `textloom[nlp]`; the MCP server image without workers MUST start without them. |
+| TC-12 | Heavy dependencies (torch, transformers, Docling models) live only in the worker extra `textloom-kg[nlp]`; the MCP server image without workers MUST start without them. |
 
 ---
 

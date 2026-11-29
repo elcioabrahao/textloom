@@ -77,6 +77,7 @@ class LakeloomConfig(_Strict):
 
     mcp_url: str | None = None
     http_url: str | None = None
+    default_model: str | None = None  # model slug that receives proposals
     token_url: str | None = None
     tools: dict[str, str] = Field(
         default_factory=lambda: {
@@ -85,6 +86,7 @@ class LakeloomConfig(_Strict):
             "propose_add_relation": "propose_add_relation",
             "propose_change": "propose_change",
             "get_proposal": "get_proposal",
+            "submit_proposal": "submit_proposal",
             "get_next_steps": "get_next_steps",
         }
     )

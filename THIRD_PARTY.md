@@ -23,7 +23,7 @@ licences from the model card on Hugging Face. Re-verify when versions change.
 | uvicorn | 0.55.0 | BSD-3-Clause |
 | starlette | 1.10.0 | BSD-3-Clause |
 
-## Libraries — worker extra `textloom[nlp]`
+## Libraries — worker extra `textloom-kg[nlp]`
 
 | Package | Version | Licence |
 | --- | --- | --- |
@@ -42,7 +42,7 @@ licences from the model card on Hugging Face. Re-verify when versions change.
 | --- | --- | --- | --- |
 | nltk (Porter stemmer for benchmark metrics) | `eval` | 3.10.4 | Apache-2.0 |
 
-## Libraries — cloud extra `textloom[cloud]`
+## Libraries — cloud extra `textloom-kg[cloud]`
 
 | Package | Version | Licence |
 | --- | --- | --- |

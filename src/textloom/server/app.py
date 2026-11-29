@@ -26,6 +26,7 @@ from textloom.server import (
     tools_core,
     tools_guide,
     tools_jobs,
+    tools_review,
 )
 from textloom.server.auth import JwtTokenVerifier
 
@@ -72,6 +73,7 @@ def build_server(services: Services, *, http: bool = False) -> MCPServer[Any]:
     tools_core.register(server, services)
     tools_jobs.register(server, services)
     tools_bench.register(server, services)
+    tools_review.register(server, services)
     prompts.register(server)
     resources.register(server, services)
 

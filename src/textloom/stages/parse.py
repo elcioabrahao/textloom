@@ -139,7 +139,7 @@ def _parse_isolated(
         if payload.get("error") == "missing_dependency":
             raise UpstreamUnavailableError(
                 "the PDF/DOCX parser (Docling) is not installed here",
-                hint="Install the worker extra: uv sync --extra nlp (textloom[nlp]).",
+                hint="Install the worker extra: uv sync --extra nlp (textloom-kg[nlp]).",
             )
         raise ParseFailedError(
             f"cannot parse {uri}: {payload.get('message')}",

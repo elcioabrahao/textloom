@@ -45,7 +45,7 @@ class Storage:
             except ImportError as exc:
                 raise UpstreamUnavailableError(
                     f"no storage driver for {scheme}://",
-                    hint="Install the 'cloud' extra (textloom[cloud]) on the server and worker.",
+                    hint="Install the 'cloud' extra (textloom-kg[cloud]) on the server and worker.",
                 ) from exc
         return self._fs[bucket.name]
 

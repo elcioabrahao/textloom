@@ -39,20 +39,36 @@ PRESETS: dict[str, PipelineConfig] = {
     for p in (
         PipelineConfig(
             preset="precise",
-            stages=[*_BASE, "linking", "values", "validation"],
+            stages=[*_BASE, "linking", "values", "validation", "candidates"],
             thresholds={"mention": 0.9, "link": 0.9, "review_below": 0.5},
             description="Exact matches of ontology labels, then validation: few, safe results.",
         ),
         PipelineConfig(
             preset="balanced",
-            stages=[*_BASE, "mentions_gliner", "linking", "values", "relations", "validation"],
+            stages=[
+                *_BASE,
+                "mentions_gliner",
+                "linking",
+                "values",
+                "relations",
+                "validation",
+                "candidates",
+            ],
             thresholds={"mention": 0.5, "link": 0.75, "relation": 0.6, "review_below": 0.7},
             options={"relation_extractors": ["rules", "relex"], "linking_embeddings": True},
             description="Labels plus a zero-shot model for mentions and relations (default).",
         ),
         PipelineConfig(
             preset="recall",
-            stages=[*_BASE, "mentions_gliner", "linking", "values", "relations", "validation"],
+            stages=[
+                *_BASE,
+                "mentions_gliner",
+                "linking",
+                "values",
+                "relations",
+                "validation",
+                "candidates",
+            ],
             thresholds={"mention": 0.3, "link": 0.6, "relation": 0.4, "review_below": 0.6},
             options={"relation_extractors": ["rules", "relex"], "linking_embeddings": True},
             description="Lower thresholds: more results and more candidates to review.",
@@ -67,6 +83,7 @@ PRESETS: dict[str, PipelineConfig] = {
                 "relations",
                 "adjudicator",
                 "validation",
+                "candidates",
             ],
             thresholds={
                 "mention": 0.5,
