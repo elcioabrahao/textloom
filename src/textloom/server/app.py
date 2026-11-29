@@ -19,7 +19,14 @@ from starlette.responses import JSONResponse, Response
 from textloom import __version__
 from textloom.core.services import Services
 from textloom.errors import ValidationError
-from textloom.server import prompts, resources, tools_core, tools_guide
+from textloom.server import (
+    prompts,
+    resources,
+    tools_bench,
+    tools_core,
+    tools_guide,
+    tools_jobs,
+)
 from textloom.server.auth import JwtTokenVerifier
 
 INSTRUCTIONS = (
@@ -63,6 +70,8 @@ def build_server(services: Services, *, http: bool = False) -> MCPServer[Any]:
     )
     tools_guide.register(server, services)
     tools_core.register(server, services)
+    tools_jobs.register(server, services)
+    tools_bench.register(server, services)
     prompts.register(server)
     resources.register(server, services)
 

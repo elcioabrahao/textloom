@@ -21,8 +21,9 @@ class PipelineConfig(BaseModel):
 
     preset: str
     stages: list[str]
-    thresholds: dict[str, float] = Field(default_factory=dict)
-    requires: list[str] = Field(default_factory=list)
+    thresholds: dict[str, float] = Field(default_factory=dict[str, float])
+    options: dict[str, Any] = Field(default_factory=dict[str, Any])
+    requires: list[str] = Field(default_factory=list[str])
     description: str
 
     def config_hash(self, overrides: dict[str, Any] | None = None) -> str:
@@ -39,19 +40,21 @@ PRESETS: dict[str, PipelineConfig] = {
         PipelineConfig(
             preset="precise",
             stages=[*_BASE, "linking", "values", "validation"],
-            thresholds={"mention": 0.9, "link": 0.9},
+            thresholds={"mention": 0.9, "link": 0.9, "review_below": 0.5},
             description="Exact matches of ontology labels, then validation: few, safe results.",
         ),
         PipelineConfig(
             preset="balanced",
-            stages=[*_BASE, "mentions_gliner", "linking", "relations", "values", "validation"],
-            thresholds={"mention": 0.5, "link": 0.75, "relation": 0.6},
+            stages=[*_BASE, "mentions_gliner", "linking", "values", "relations", "validation"],
+            thresholds={"mention": 0.5, "link": 0.75, "relation": 0.6, "review_below": 0.7},
+            options={"relation_extractors": ["rules", "relex"], "linking_embeddings": True},
             description="Labels plus a zero-shot model for mentions and relations (default).",
         ),
         PipelineConfig(
             preset="recall",
-            stages=[*_BASE, "mentions_gliner", "linking", "relations", "values", "validation"],
-            thresholds={"mention": 0.3, "link": 0.6, "relation": 0.4},
+            stages=[*_BASE, "mentions_gliner", "linking", "values", "relations", "validation"],
+            thresholds={"mention": 0.3, "link": 0.6, "relation": 0.4, "review_below": 0.6},
+            options={"relation_extractors": ["rules", "relex"], "linking_embeddings": True},
             description="Lower thresholds: more results and more candidates to review.",
         ),
         PipelineConfig(
@@ -60,12 +63,19 @@ PRESETS: dict[str, PipelineConfig] = {
                 *_BASE,
                 "mentions_gliner",
                 "linking",
-                "relations",
                 "values",
+                "relations",
                 "adjudicator",
                 "validation",
             ],
-            thresholds={"mention": 0.5, "link": 0.75, "relation": 0.6, "adjudicate_below": 0.6},
+            thresholds={
+                "mention": 0.5,
+                "link": 0.75,
+                "relation": 0.6,
+                "review_below": 0.7,
+                "adjudicate_below": 0.7,
+            },
+            options={"relation_extractors": ["rules", "relex"], "linking_embeddings": True},
             requires=["adjudicator_provider"],
             description="Balanced, with an optional LLM choosing among extractor options for "
             "low-confidence cases (needs a provider configured by the operator).",

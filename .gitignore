@@ -14,3 +14,4 @@ build/
 *.db
 benchmarks/data/
 .DS_Store
+.cache/

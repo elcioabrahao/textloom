@@ -9,7 +9,16 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any, ClassVar
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -75,6 +84,7 @@ class Profile(Base):
     profile_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     quality_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     shapes_ttl: Mapped[str | None] = mapped_column(Text, nullable=True)
+    context_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -122,3 +132,92 @@ class AuditEntry(Base):
     action: Mapped[str] = mapped_column(String(100))
     target: Mapped[str] = mapped_column(String(2000))
     details: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
+
+class Job(Base):
+    """An asynchronous run of the pipeline over a corpus snapshot (FR-EXT-10, NFR-DEP-04)."""
+
+    __tablename__ = "jobs"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str] = mapped_column(String(20), default="extract")
+    # queued | running | succeeded | partial | failed | cancelled
+    status: Mapped[str] = mapped_column(String(20), default="queued", index=True)
+    profile_id: Mapped[int] = mapped_column(ForeignKey("profiles.id"))
+    profile_hash: Mapped[str] = mapped_column(String(64))
+    pipeline_hash: Mapped[str] = mapped_column(String(64))
+    preset: Mapped[str] = mapped_column(String(50))
+    snapshot_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    options: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    estimate: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    counts: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    report: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    principal: Mapped[str] = mapped_column(String(200), default="local")
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class JobDocument(Base):
+    """Per-document work item, leased by workers; the unit of resumability."""
+
+    __tablename__ = "job_documents"
+    __table_args__ = (UniqueConstraint("job_id", "document_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), index=True)
+    document_id: Mapped[int] = mapped_column(ForeignKey("documents.id"))
+    uri: Mapped[str] = mapped_column(String(2000))
+    sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    media_type: Mapped[str] = mapped_column(String(100))
+    # pending | leased | done | reused | failed | cancelled
+    state: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    lease_owner: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    lease_expires: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error_code: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    facts: Mapped[int] = mapped_column(Integer, default=0)
+    stats: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class FactRow(Base):
+    """A fact produced by a job, with its evidence (FR-VAL-02, FR-VAL-03)."""
+
+    __tablename__ = "facts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), index=True)
+    workspace_id: Mapped[str] = mapped_column(String(64), index=True)
+    job_document_id: Mapped[int] = mapped_column(ForeignKey("job_documents.id", ondelete="CASCADE"))
+    fact_id: Mapped[str] = mapped_column(String(40), index=True)
+    document: Mapped[str] = mapped_column(String(2000))
+    kind: Mapped[str] = mapped_column(String(30))
+    subject: Mapped[str] = mapped_column(String(2000))
+    predicate: Mapped[str] = mapped_column(String(2000), index=True)
+    object: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20), index=True)
+    confidence: Mapped[float] = mapped_column(Float)
+    violated_rule: Mapped[str | None] = mapped_column(String(2000), nullable=True)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON)
+
+
+class BenchmarkRun(Base):
+    """One benchmark run of one system (FR-EVAL-01..03)."""
+
+    __tablename__ = "benchmark_runs"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    benchmark: Mapped[str] = mapped_column(String(100))
+    subset: Mapped[str] = mapped_column(String(50))
+    system: Mapped[str] = mapped_column(String(50))
+    config_hash: Mapped[str] = mapped_column(String(64), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="queued")
+    metrics: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    report_md: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

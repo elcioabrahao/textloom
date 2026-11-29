@@ -14,7 +14,7 @@ from textloom.errors import ConflictError, NotFoundError, ValidationError
 from textloom.ontology.profile import Overrides
 from textloom.pipeline.presets import DEFAULT_PRESET, get_preset
 from textloom.state.db import audit
-from textloom.state.models import Preview, Workspace, utcnow
+from textloom.state.models import Job, Preview, Workspace, utcnow
 from textloom.state.models import Profile as ProfileRow
 
 
@@ -185,7 +185,20 @@ def workspace_status(services: Services, ref: str) -> dict[str, Any]:
             "last_preview": None
             if preview is None
             else {"at": preview.created_at.isoformat(), "summary": preview.summary},
-            "jobs": [],
+            "jobs": [
+                {
+                    "id": j.id,
+                    "status": j.status,
+                    "created_at": j.created_at.isoformat(),
+                    "counts": j.counts,
+                }
+                for j in s.scalars(
+                    select(Job)
+                    .where(Job.workspace_id == ws.id)
+                    .order_by(Job.created_at.desc())
+                    .limit(5)
+                )
+            ],
             "review": {},
             "submissions": [],
         }

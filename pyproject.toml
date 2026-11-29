@@ -33,6 +33,19 @@ dependencies = [
 # Heavy NLP dependencies: only the worker needs them (TC-12).
 nlp = [
     "docling>=2.154,<3",
+    "spacy>=3.8.18,<3.9",
+    "gliner>=0.2.30,<0.3",
+    "sentence-transformers>=6.3,<7",
+    "pyshacl>=0.40.2,<0.41",
+    "rapidfuzz>=3.14,<4",
+]
+# Optional LLM provider for the adjudicator and the llm-only benchmark baseline.
+llm = [
+    "anthropic>=2.14,<3",
+]
+# Benchmark harness (Porter stemmer for Text2KGBench hallucination metrics).
+eval = [
+    "nltk>=3.10,<4",
 ]
 cloud = [
     "s3fs>=2026.9.0",
@@ -41,6 +54,9 @@ cloud = [
 ]
 
 [dependency-groups]
+# Pinned spaCy pipelines (not on PyPI; never part of the published metadata).
+# Worker images install them with `uv sync --extra nlp --group models` (NFR-DEP-02).
+models = ["en_core_web_sm"]
 dev = [
     "ruff>=0.17.6",
     "pyright>=1.1.414",
@@ -57,6 +73,21 @@ textloom = "textloom.cli:app"
 
 [project.entry-points."textloom.stages"]
 parse = "textloom.stages.parse:ParseStage"
+linguistic = "textloom.stages.linguistic:LinguisticStage"
+mentions_lexical = "textloom.stages.mentions_lexical:LexicalMentionsStage"
+mentions_gliner = "textloom.stages.mentions_gliner:GlinerMentionsStage"
+mentions_ner = "textloom.stages.mentions_ner:NerMentionsStage"
+linking = "textloom.stages.linking:LinkingStage"
+values = "textloom.stages.values:ValuesStage"
+relations = "textloom.stages.relations:RelationsStage"
+validation = "textloom.stages.validation:ValidationStage"
+adjudicator = "textloom.stages.adjudicator:AdjudicatorStage"
+
+[tool.uv]
+default-groups = ["dev", "models"]
+
+[tool.uv.sources]
+en_core_web_sm = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl" }
 
 [build-system]
 requires = ["hatchling>=1.27"]

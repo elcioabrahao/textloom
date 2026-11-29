@@ -277,3 +277,105 @@ def test_fr_gde_05_g11_short_labels() -> None:
     [step] = detect_g11(w, T)
     assert step.id == "G11-short-labels"
     assert step.tool == "update_workspace"
+
+
+# ----------------------------------------------------------------------------- M1 signals
+
+from textloom.core.next_steps import (  # noqa: E402
+    BenchmarkState,
+    JobState,
+    detect_g3,
+    detect_g4,
+    detect_g7_facts,
+    detect_g9,
+    detect_g12,
+    detect_g13,
+    detect_g14,
+    detect_run,
+)
+
+
+def job(**kw: Any) -> JobState:
+    base: dict[str, Any] = {
+        "id": "job_1",
+        "status": "succeeded",
+        "profile_hash": "H",
+        "pipeline_hash": "P",
+        "documents": 10,
+    }
+    base.update(kw)
+    return JobState(**base)
+
+
+DONE = {"last_preview_profile_hash": "H", "last_preview_pipeline_hash": "P"}
+
+
+def test_fr_gde_02_stages_after_jobs() -> None:
+    assert detect_stage(ws(**DONE, active_job=job(status="running"))) == "extract"
+    assert detect_stage(ws(**DONE, last_job=job(facts={"valid": 3}))) == "maintain"
+    assert detect_stage(ws(**DONE, last_job=job(facts={"needs_review": 2}))) == "review"
+    assert detect_stage(ws(**DONE, last_job=job(status="failed"))) == "extract"
+    # A job with an older profile does not count as current: preview again, then run.
+    assert detect_stage(ws(last_job=job(profile_hash="OLD"))) == "calibrate"
+
+
+def test_flow_run_extraction_after_preview() -> None:
+    [step] = detect_run(ws(**DONE), T)
+    assert step.tool == "start_extraction_job"
+    assert detect_run(ws(), T) == []  # preview first
+    assert detect_run(ws(**DONE, last_job=job()), T) == []
+
+
+def test_fr_gde_05_g3_failed_documents() -> None:
+    assert detect_g3(ws(last_job=job(failed=1)), T) == []  # 10%: at the threshold
+    steps = detect_g3(ws(last_job=job(failed=3)), T)
+    assert [s.tool for s in steps] == ["get_job", "start_extraction_job"]
+    assert steps[1].args == {"workspace": "w", "only_failed": True}
+
+
+def test_fr_gde_05_g4_running() -> None:
+    [step] = detect_g4(ws(active_job=job(status="running")), T)
+    assert (step.tier, step.tool) == (2, "get_job")
+
+
+def test_fr_gde_05_g7_facts_needing_review() -> None:
+    [step] = detect_g7_facts(ws(**DONE, last_job=job(facts={"needs_review": 4})), T)
+    assert step.args == {"workspace": "w", "status": "needs_review"}
+    assert step.reach == 4
+
+
+def test_fr_gde_05_g9_changes_since_last_job() -> None:
+    steps = detect_g9(ws(last_job=job(), changed_documents=2, hours_since_refresh=30.0), T)
+    assert [s.id for s in steps] == ["G9-refresh", "G9-process-delta"]
+    assert detect_g9(ws(last_job=job(), hours_since_refresh=1.0), T) == []
+
+
+def test_fr_gde_05_g12_documents_without_facts() -> None:
+    [step] = detect_g12(ws(**DONE, last_job=job(documents_without_facts=8)), T)
+    assert step.args["preset"] == "recall"
+    assert detect_g12(ws(**DONE, last_job=job(documents_without_facts=2)), T) == []
+
+
+def test_fr_gde_05_g13_rejections_by_property() -> None:
+    p = "http://x/Vitola.lengthInches"
+    j = job(
+        facts_by_predicate={p: 5}, rejected_by_predicate={p: 4}, rejected_by_rule={f"domain:{p}": 4}
+    )
+    [step] = detect_g13(ws(**DONE, last_job=j), T)
+    assert step.args == {"workspace": "w", "status": "rejected", "property": p}
+    assert step.evidence["rules"] == {f"domain:{p}": 4}
+
+
+def test_fr_gde_05_g14_benchmark() -> None:
+    [step] = detect_g14(ws(benchmark=BenchmarkState()), T)
+    assert step.tool == "run_benchmark"
+    reg = BenchmarkState(
+        runs_for_config=2, regression={"drop": 0.05, "args": {"run_a": "a", "run_b": "b"}}
+    )
+    [step] = detect_g14(ws(benchmark=reg), T)
+    assert (step.tool, step.args) == ("compare_runs", {"run_a": "a", "run_b": "b"})
+
+
+def test_fr_gde_06_extract_goal_keeps_the_run_step() -> None:
+    r = next_steps(ws(**DONE), SetupState(), goal="extract")
+    assert r.steps[0].id == "X1-run-extraction"

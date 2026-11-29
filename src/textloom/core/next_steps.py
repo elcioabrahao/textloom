@@ -84,6 +84,26 @@ class CorpusState(_M):
         return self.documents.get("registered", 0) + self.documents.get("parsed", 0)
 
 
+class JobState(_M):
+    id: str
+    status: str
+    profile_hash: str
+    pipeline_hash: str
+    documents: int = 0
+    failed: int = 0
+    facts: dict[str, int] = Field(default_factory=dict[str, int])
+    documents_without_facts: int = 0
+    facts_by_predicate: dict[str, int] = Field(default_factory=dict[str, int])
+    rejected_by_predicate: dict[str, int] = Field(default_factory=dict[str, int])
+    rejected_by_rule: dict[str, int] = Field(default_factory=dict[str, int])
+    classes_with_facts: int = 0
+
+
+class BenchmarkState(_M):
+    runs_for_config: int = 0
+    regression: dict[str, Any] | None = None
+
+
 class WorkspaceState(_M):
     id: str
     name: str
@@ -93,6 +113,22 @@ class WorkspaceState(_M):
     ontology: OntologyState
     last_preview_profile_hash: str | None = None
     last_preview_pipeline_hash: str | None = None
+    active_job: JobState | None = None
+    last_job: JobState | None = None
+    changed_documents: int = 0
+    hours_since_refresh: float | None = None
+    benchmark: BenchmarkState | None = None
+
+    @property
+    def current_job(self) -> JobState | None:
+        """The last finished job, if it ran with the current profile and pipeline."""
+        j = self.last_job
+        if j and (j.profile_hash, j.pipeline_hash) == (
+            self.ontology.profile_hash,
+            self.pipeline_hash,
+        ):
+            return j
+        return None
 
 
 class SetupState(_M):
@@ -101,6 +137,7 @@ class SetupState(_M):
     loaded_sources: list[OntologyState] = Field(default_factory=list[OntologyState])
     corpora: list[CorpusState] = Field(default_factory=list[CorpusState])
     allowed_buckets: list[str] = Field(default_factory=list[str])
+    default_preset: str = "balanced"
 
 
 class GuideResult(_M):
@@ -124,12 +161,19 @@ def needs_preview(ws: WorkspaceState) -> bool:
 
 
 def detect_stage(ws: WorkspaceState | None) -> Stage:
-    """FR-GDE-02. M0 distinguishes setup, calibrate and extract."""
+    """FR-GDE-02. ``submit`` arrives with candidates in M2."""
     if ws is None or ws.ontology.status != "ok" or ws.corpus is None or ws.corpus.usable == 0:
         return "setup"
-    if needs_preview(ws):
+    if ws.active_job is not None:
+        return "extract"
+    if ws.current_job is None and needs_preview(ws):
         return "calibrate"
-    return "extract"
+    job = ws.current_job
+    if job is None or job.status == "failed":
+        return "extract"
+    if job.facts.get("needs_review", 0) > 0:
+        return "review"
+    return "maintain"
 
 
 # --------------------------------------------------------------------------- setup steps
@@ -235,7 +279,7 @@ def setup_steps(state: SetupState) -> list[Step]:
                     "name": f"{corpus.name}-{source.source}",
                     "corpus": corpus.name,
                     "ontology_source": source.source,
-                    "preset": "balanced",
+                    "preset": state.default_preset,
                 },
                 evidence={"corpus_documents": corpus.documents, "ontology": source.source},
             )
@@ -493,7 +537,296 @@ def detect_g11(ws: WorkspaceState, t: GuideThresholds) -> list[Step]:
     return steps
 
 
-DETECTORS: tuple[Detector, ...] = (detect_g1, detect_g2, detect_g10, detect_g11)
+def detect_run(ws: WorkspaceState, _t: GuideThresholds) -> list[Step]:
+    """Flow (tier 2): calibrated, nothing running, no finished job for this configuration."""
+    if ws.ontology.status != "ok" or ws.corpus is None or ws.corpus.usable == 0:
+        return []
+    if ws.active_job is not None or ws.current_job is not None:
+        return []
+    if needs_preview(ws) and ws.last_job is None:
+        return []  # preview first (G10)
+    return [
+        Step(
+            id="X1-run-extraction",
+            signal="flow",
+            title="Read all the documents",
+            why=(
+                "The preview looked at a few documents; a full run extracts facts with evidence "
+                "from all of them. You will see an estimate before anything runs."
+            ),
+            tier=2,
+            impact="high",
+            effort=1,
+            who="run",
+            reach=ws.corpus.usable,
+            tool="start_extraction_job",
+            args={"workspace": ws.name},
+            evidence={"documents": ws.corpus.usable},
+        )
+    ]
+
+
+def detect_g3(ws: WorkspaceState, t: GuideThresholds) -> list[Step]:
+    """G3 (tier 1): the last job failed, or more than ``g3_failed_document_share`` (default
+    10%) of its documents failed."""
+    j = ws.last_job
+    if j is None or j.documents == 0:
+        return []
+    share = j.failed / j.documents
+    if j.status != "failed" and share <= t.g3_failed_document_share:
+        return []
+    return [
+        Step(
+            id="G3-inspect-failures",
+            signal="G3",
+            title="Some documents could not be read",
+            why="See which documents failed and why (scanned PDFs, damaged files, limits).",
+            tier=1,
+            impact="high",
+            effort=1,
+            who="run",
+            reach=j.failed,
+            tool="get_job",
+            args={"job": j.id},
+            evidence={"failed": j.failed, "documents": j.documents},
+        ),
+        Step(
+            id="G3-retry-failed",
+            signal="G3",
+            title="Retry the documents that failed",
+            why="After fixing the cause, run only the failed documents again.",
+            tier=1,
+            impact="medium",
+            effort=1,
+            who="run",
+            reach=j.failed,
+            tool="start_extraction_job",
+            args={"workspace": ws.name, "only_failed": True},
+            evidence={"failed": j.failed},
+        ),
+    ]
+
+
+def detect_g4(ws: WorkspaceState, _t: GuideThresholds) -> list[Step]:
+    """G4 (tier 2): a job is queued or running."""
+    j = ws.active_job
+    if j is None:
+        return []
+    return [
+        Step(
+            id="G4-job-running",
+            signal="G4",
+            title="The extraction is running",
+            why="Workers are reading the documents; check progress or wait.",
+            tier=2,
+            impact="medium",
+            effort=1,
+            who="run",
+            reach=j.documents,
+            tool="get_job",
+            args={"job": j.id},
+            evidence={"status": j.status},
+        )
+    ]
+
+
+def detect_g7_facts(ws: WorkspaceState, _t: GuideThresholds) -> list[Step]:
+    """G7, facts part (tier 2): facts flagged ``needs_review``. Candidates join in M2."""
+    j = ws.current_job
+    n = j.facts.get("needs_review", 0) if j else 0
+    if not j or n == 0:
+        return []
+    return [
+        Step(
+            id="G7-review-facts",
+            signal="G7",
+            title="Some facts need a human decision",
+            why=(
+                "The extractors disagreed or were not confident enough. A specialist "
+                "should look at the evidence and decide."
+            ),
+            tier=2,
+            impact="high",
+            effort=2,
+            who="review",
+            reach=n,
+            tool="list_facts",
+            args={"workspace": ws.name, "status": "needs_review"},
+            evidence={"needs_review": n},
+        )
+    ]
+
+
+def detect_g9(ws: WorkspaceState, t: GuideThresholds) -> list[Step]:
+    """G9 (tier 3): documents changed since the last job; or the corpus was not refreshed for
+    ``g9_refresh_hours`` (default 24)."""
+    steps: list[Step] = []
+    if ws.corpus is None or ws.last_job is None:
+        return steps
+    if ws.hours_since_refresh is not None and ws.hours_since_refresh > t.g9_refresh_hours:
+        steps.append(
+            Step(
+                id="G9-refresh",
+                signal="G9",
+                title="Check the buckets for new or changed documents",
+                why="The document list was last refreshed a while ago.",
+                tier=3,
+                impact="medium",
+                effort=1,
+                who="run",
+                tool="refresh_corpus",
+                args={"corpus": ws.corpus.name},
+                evidence={"hours_since_refresh": round(ws.hours_since_refresh, 1)},
+            )
+        )
+    if ws.changed_documents > 0 and ws.active_job is None:
+        steps.append(
+            Step(
+                id="G9-process-delta",
+                signal="G9",
+                title="Read the documents that are new or changed",
+                why="Only the new and changed documents are processed; the rest are reused.",
+                tier=3,
+                impact="high",
+                effort=1,
+                who="run",
+                reach=ws.changed_documents,
+                tool="start_extraction_job",
+                args={"workspace": ws.name},
+                evidence={"changed_documents": ws.changed_documents},
+            )
+        )
+    return steps
+
+
+def detect_g12(ws: WorkspaceState, t: GuideThresholds) -> list[Step]:
+    """G12 (tier 4): many documents without facts (share above
+    ``g12_documents_without_facts_share``, default 50%)."""
+    j = ws.current_job
+    if j is None or j.documents == 0:
+        return []
+    share = j.documents_without_facts / j.documents
+    if share <= t.g12_documents_without_facts_share:
+        return []
+    return [
+        Step(
+            id="G12-low-coverage",
+            signal="G12",
+            title="Many documents produced no facts",
+            why=(
+                "The ontology's terms may not appear as written, or thresholds are too "
+                "strict. Try the 'recall' setting or add local synonyms."
+            ),
+            tier=4,
+            impact="medium",
+            effort=1,
+            who="run",
+            reach=j.documents_without_facts,
+            tool="update_workspace",
+            args={"workspace": ws.name, "preset": "recall"},
+            evidence={
+                "documents_without_facts": j.documents_without_facts,
+                "documents": j.documents,
+            },
+        )
+    ]
+
+
+def detect_g13(ws: WorkspaceState, t: GuideThresholds) -> list[Step]:
+    """G13 (tier 4): a property whose facts are mostly rejected (share above
+    ``g13_rejection_share``, default 30%, and at least ``g13_min_rejected``, default 3)."""
+    j = ws.current_job
+    if j is None:
+        return []
+    steps: list[Step] = []
+    for prop, rejected in sorted(j.rejected_by_predicate.items()):
+        total = j.facts_by_predicate.get(prop, 0)
+        if rejected >= t.g13_min_rejected and total and rejected / total > t.g13_rejection_share:
+            rules = {k: v for k, v in j.rejected_by_rule.items() if k.endswith(prop)}
+            steps.append(
+                Step(
+                    id=f"G13-rejections-{prop.rsplit('/', 1)[-1]}",
+                    signal="G13",
+                    title="Many statements about one property break the ontology's rules",
+                    why=(
+                        "The text says things the ontology does not allow (for example a value "
+                        "on a term outside the property's domain). It may be an extraction "
+                        "error, or a gap in the ontology worth raising with its owners."
+                    ),
+                    tier=4,
+                    impact="medium",
+                    effort=2,
+                    who="review",
+                    reach=rejected,
+                    tool="list_facts",
+                    args={"workspace": ws.name, "status": "rejected", "property": prop},
+                    evidence={
+                        "property": prop,
+                        "rejected": rejected,
+                        "total": total,
+                        "rules": rules,
+                    },
+                )
+            )
+    return steps
+
+
+def detect_g14(ws: WorkspaceState, t: GuideThresholds) -> list[Step]:
+    """G14 (tier 4): no benchmark for the current preset configuration, or an F1 drop above
+    ``g14_regression_f1`` (default 0.02) between the last two runs."""
+    b = ws.benchmark
+    if b is None:
+        return []
+    if b.regression and b.regression.get("drop", 0) > t.g14_regression_f1:
+        return [
+            Step(
+                id="G14-regression",
+                signal="G14",
+                title="Measured quality dropped since the previous benchmark",
+                why="Compare the two runs to see where it got worse before relying on new results.",
+                tier=4,
+                impact="high",
+                effort=1,
+                who="run",
+                tool="compare_runs",
+                args=dict(b.regression.get("args", {})),
+                evidence=b.regression,
+            )
+        ]
+    if b.runs_for_config == 0:
+        return [
+            Step(
+                id="G14-no-benchmark",
+                signal="G14",
+                title="Measure quality on an open benchmark",
+                why="A benchmark run shows how precise these settings are on known "
+                "answers, so results can be trusted with numbers, not claims.",
+                tier=4,
+                impact="low",
+                effort=2,
+                who="operator",
+                tool="run_benchmark",
+                args={"benchmark": "text2kgbench", "subset": "ci", "system": "hybrid"},
+                evidence={},
+            )
+        ]
+    return []
+
+
+DETECTORS: tuple[Detector, ...] = (
+    detect_g1,
+    detect_g2,
+    detect_g3,
+    detect_g4,
+    detect_run,
+    detect_g7_facts,
+    detect_g9,
+    detect_g10,
+    detect_g11,
+    detect_g12,
+    detect_g13,
+    detect_g14,
+)
 
 
 # --------------------------------------------------------------------------- ranking
@@ -516,7 +849,9 @@ _GOAL_TIERS: dict[str, set[int]] = {
 def filter_goal(steps: Sequence[Step], goal: Goal) -> list[Step]:
     """FR-GDE-06."""
     tiers = _GOAL_TIERS[goal]
-    out = [s for s in steps if s.tier in tiers]
+    # "extract" keeps the run itself and its progress (tier 2) next to tiers 1, 3 and 4.
+    extra: set[str] = {"flow", "G4"} if goal == "extract" else set()
+    out = [s for s in steps if s.tier in tiers or s.signal in extra]
     if goal == "setup":
         out = [s for s in out if s.signal in ("setup", "G1", "G2")]
     if goal == "evaluate":
@@ -531,6 +866,9 @@ def deliverables(ws: WorkspaceState | None) -> list[Deliverable]:
     """FR-GDE-07: what can already be handed to people."""
     profile_ready = ws is not None and ws.ontology.status == "ok"
     previewed = ws is not None and ws.last_preview_profile_hash is not None
+    job = ws.last_job if ws is not None else None
+    finished = job is not None and job.status in ("succeeded", "partial")
+    benchmarked = ws is not None and ws.benchmark is not None and ws.benchmark.runs_for_config > 0
     return [
         Deliverable(
             id="ontology-quality-report",
@@ -542,18 +880,24 @@ def deliverables(ws: WorkspaceState | None) -> list[Deliverable]:
         Deliverable(
             id="coverage-report",
             title="Which terms appear in the documents",
-            status="partial" if previewed else "unavailable",
-            why="A preview covers a few documents; a full run arrives with extraction jobs."
-            if previewed
-            else "Run a preview or an extraction first.",
-            tool="preview_extraction",
+            status="ready" if finished else ("partial" if previewed else "unavailable"),
+            why="From the last extraction job."
+            if finished
+            else (
+                "A preview covers a few documents."
+                if previewed
+                else "Run a preview or an extraction first."
+            ),
+            tool="get_job" if finished else "preview_extraction",
         ),
         Deliverable(
             id="facts-graph",
             title="Facts with evidence (Turtle / JSON-LD)",
-            status="unavailable",
-            why="No extraction job has run yet.",
-            tool="start_extraction_job",
+            status=("ready" if job.status == "succeeded" else "partial")
+            if finished and job
+            else "unavailable",
+            why="From the last extraction job." if finished else "No extraction job has run yet.",
+            tool="export_results" if finished else "start_extraction_job",
         ),
         Deliverable(
             id="candidate-list",
@@ -572,8 +916,10 @@ def deliverables(ws: WorkspaceState | None) -> list[Deliverable]:
         Deliverable(
             id="benchmark-report",
             title="Measured quality on open benchmarks",
-            status="unavailable",
-            why="No benchmark has run for this configuration.",
+            status="ready" if benchmarked else "unavailable",
+            why="A benchmark ran for this configuration."
+            if benchmarked
+            else "No benchmark has run for this configuration.",
             tool="run_benchmark",
         ),
     ]

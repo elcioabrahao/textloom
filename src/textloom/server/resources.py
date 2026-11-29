@@ -9,6 +9,8 @@ from mcp.server.mcpserver import MCPServer
 
 from textloom.core.services import Services
 from textloom.core.workspaces import get_workspace_row, workspace_status
+from textloom.errors import NotFoundError
+from textloom.state.models import Job
 from textloom.state.models import Profile as ProfileRow
 
 
@@ -41,4 +43,44 @@ def register(server: MCPServer[Any], services: Services) -> None:
                 )
             return row.profile_json
 
-    _ = (workspace, workspace_profile)
+    @server.resource(
+        "textloom://jobs/{job_id}/report.md",
+        name="job_report",
+        description="Report of an extraction job (Markdown).",
+        mime_type="text/markdown",
+    )
+    def job_report(job_id: str) -> str:
+        from textloom.server.tools_jobs import report_markdown
+
+        with services.db.session() as s:
+            job = s.get(Job, job_id)
+            if job is None:
+                raise NotFoundError(f"no job {job_id!r}", hint="get_workspace lists jobs.")
+            return report_markdown(job)
+
+    @server.resource(
+        "textloom://jobs/{job_id}/facts.ttl",
+        name="job_facts",
+        description="Valid facts of a job with provenance and evidence (Turtle).",
+        mime_type="text/turtle",
+    )
+    def job_facts_ttl(job_id: str) -> str:
+        from textloom.core.jobs import job_facts, models_for_job
+        from textloom.outputs.rdf import facts_graph, to_turtle
+
+        with services.db.session() as s:
+            job = s.get(Job, job_id)
+            if job is None:
+                raise NotFoundError(f"no job {job_id!r}", hint="get_workspace lists jobs.")
+            facts = job_facts(s, job_id)
+        return to_turtle(
+            facts_graph(
+                facts,
+                job_id=job.id,
+                workspace=job.workspace_id,
+                profile_hash=job.profile_hash,
+                models=models_for_job(job, services),
+            )
+        )
+
+    _ = (workspace, workspace_profile, job_report, job_facts_ttl)

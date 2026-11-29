@@ -1,0 +1,84 @@
+{
+  "dataset": "50a3d255371b8817cdff70fd88459ac82b339cfe",
+  "runs": {
+    "hybrid": [
+      {
+        "cpu_seconds_per_1000": 141.99,
+        "f1": 0.0935,
+        "llm_tokens": {
+          "input": 0,
+          "output": 0
+        },
+        "llm_usd_per_1000": null,
+        "model": null,
+        "oc": 1.0,
+        "oh": 0.0052,
+        "p": 0.106,
+        "p95_seconds": 0.2077,
+        "r": 0.0968,
+        "sentences": 203,
+        "sh": 0.0
+      }
+    ],
+    "rules": [
+      {
+        "cpu_seconds_per_1000": 5.59,
+        "f1": 0.0467,
+        "llm_tokens": {
+          "input": 0,
+          "output": 0
+        },
+        "llm_usd_per_1000": null,
+        "model": null,
+        "oc": 1.0,
+        "oh": 0.0033,
+        "p": 0.0571,
+        "p95_seconds": 0.0091,
+        "r": 0.0443,
+        "sentences": 203,
+        "sh": 0.0025
+      }
+    ]
+  },
+  "subset": "ci",
+  "systems": {
+    "hybrid": {
+      "cpu_seconds_per_1000": 141.99,
+      "f1": 0.0935,
+      "f1_stdev": 0.0,
+      "llm_tokens": {
+        "input": 0,
+        "output": 0
+      },
+      "llm_usd_per_1000": null,
+      "model": null,
+      "oc": 1.0,
+      "oh": 0.0052,
+      "p": 0.106,
+      "p95_seconds": 0.2077,
+      "r": 0.0968,
+      "runs": 1,
+      "sentences": 203,
+      "sh": 0.0
+    },
+    "rules": {
+      "cpu_seconds_per_1000": 5.59,
+      "f1": 0.0467,
+      "f1_stdev": 0.0,
+      "llm_tokens": {
+        "input": 0,
+        "output": 0
+      },
+      "llm_usd_per_1000": null,
+      "model": null,
+      "oc": 1.0,
+      "oh": 0.0033,
+      "p": 0.0571,
+      "p95_seconds": 0.0091,
+      "r": 0.0443,
+      "runs": 1,
+      "sentences": 203,
+      "sh": 0.0025
+    }
+  }
+}

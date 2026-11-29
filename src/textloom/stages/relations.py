@@ -1,0 +1,308 @@
+"""Relations between mentions (FR-EXT-04, FR-EXT-06; ADR 0010).
+
+Two extractors, both limited to the profile's properties:
+
+- ``rules``: in a sentence, a pair of mentions with a cue word of the property label between
+  them (matched by lemma), e.g. "X, directed by Y" for ``director``. "the <cue> of B is A"
+  reverses the direction. Cheap and transparent; the ``rules`` benchmark baseline.
+- ``relex``: GLiNER-relex (``gliner-relex-base``) with its own entity detection (class labels
+  plus literal labels) and relation labels from the profile's properties. Heads and tails are
+  aligned to the mentions already found; unaligned spans become typed entity mentions or
+  literal values.
+
+Every candidate must satisfy domain and range, subclasses included (FR-EXT-04); properties
+without a declared domain or range accept any type there. Cross-sentence pairs are allowed
+within ``relation_window`` sentences (default 0: same sentence) (FR-EXT-06).
+"""
+
+from __future__ import annotations
+
+import re
+from collections import defaultdict
+from typing import Any, ClassVar
+
+from textloom.pipeline.model import Mention, ValueMention, mention_id, trim_span
+from textloom.pipeline.runtime import Context, ModelLoader, RelationCandidate
+from textloom.stages.mentions_gliner import gliner_labels, load_gliner
+from textloom.stages.values import convert
+
+_LITERAL_LABELS = {"number": "number", "date": "date", "year": "year", "text": "text"}
+_STOP = {"of", "the", "a", "an", "has", "is", "in", "by", "to", "at", "for", "on", "and"}
+
+
+def property_words(label: str) -> list[str]:
+    words = re.sub(r"([a-z])([A-Z])", r"\1 \2", label).replace("_", " ").lower().split()
+    return [w for w in words if w not in _STOP] or words
+
+
+def relation_label(label: str) -> str:
+    return " ".join(re.sub(r"([a-z])([A-Z])", r"\1 \2", label).replace("_", " ").lower().split())
+
+
+class RelationsStage:
+    name: ClassVar[str] = "relations"
+    models: ClassVar[tuple[str, ...]] = ()
+    optional_models: ClassVar[tuple[str, ...]] = ("gliner-relex-base",)
+    inputs: ClassVar[tuple[str, ...]] = ("linked_mentions", "values")
+    outputs: ClassVar[tuple[str, ...]] = ("relations",)
+    needs_gpu: ClassVar[bool] = False
+
+    def __init__(self, loader: ModelLoader, options: dict[str, Any]) -> None:
+        self.loader = loader
+        self.options = options
+
+    def run(self, ctx: Context) -> None:
+        extractors = self.options.get("relation_extractors", ["rules", "relex"])
+        ancestors = {c.iri: c.ancestors for c in ctx.profile.body.concepts}
+        if "rules" in extractors:
+            self._rules(ctx, ancestors)
+        if "relex" in extractors and (ctx.profile.body.relations or ctx.profile.body.values):
+            self._relex(ctx, ancestors)
+
+    # ---------------------------------------------------------------- domain / range
+
+    @staticmethod
+    def _fits(classes: set[str], allowed: list[str]) -> bool:
+        return not allowed or bool(classes & set(allowed))
+
+    # ---------------------------------------------------------------- rules
+
+    def _rules(self, ctx: Context, ancestors: dict[str, list[str]]) -> None:
+        window = int(self.options.get("relation_window", 0))
+        lemmas = self._sentence_lemmas(ctx)
+        by_sentence: dict[int, list[Mention]] = defaultdict(list)
+        for m in ctx.mentions:
+            if m.iri or m.entity_class:
+                by_sentence[m.sentence].append(m)
+        self._type_signature(ctx, ancestors, by_sentence)
+        for rel in ctx.profile.body.relations:
+            cues = property_words(rel.label)
+            for sent in ctx.sentences:
+                group = [
+                    m
+                    for s in range(sent.index - window, sent.index + window + 1)
+                    for m in by_sentence.get(s, [])
+                ]
+                for a in group:
+                    for b in group:
+                        if a.id == b.id or a.start >= b.start:
+                            continue
+                        between = lemmas.get(sent.index, [])
+                        cue_hits = [p for p, lem in between if a.end <= p < b.start and lem in cues]
+                        if not cue_hits:
+                            continue
+                        # "A is the <cue> of B" -> rel(B, A); otherwise text order first.
+                        text_between = ctx.doc.text[a.end : b.start].lower()
+                        inverse = bool(re.search(r"\b(of|de|do|da)\s*(the\s+)?$", text_between))
+                        pairs = [(b, a), (a, b)] if inverse else [(a, b), (b, a)]
+                        for subj, obj in pairs:
+                            if self._fits(
+                                subj.types(ancestors), rel.domain_expanded
+                            ) and self._fits(obj.types(ancestors), rel.range_expanded):
+                                ctx.relations.append(
+                                    RelationCandidate(
+                                        subject=subj,
+                                        predicate=rel.iri,
+                                        object=obj,
+                                        score=0.6,
+                                        extractor="rules",
+                                        sentence=sent.index,
+                                    )
+                                )
+                                break
+
+    def _type_signature(
+        self, ctx: Context, ancestors: dict[str, list[str]], by_sentence: dict[int, list[Mention]]
+    ) -> None:
+        """A pair whose types fit exactly one relation of the ontology (both declared) gets
+        that relation at a low score: "AWH College ... India" -> country(University, Country)."""
+        rels = [r for r in ctx.profile.body.relations if r.domain and r.range]
+        for sent in ctx.sentences:
+            group = by_sentence.get(sent.index, [])
+            for a in group:
+                for b in group:
+                    if a.id == b.id:
+                        continue
+                    ta, tb = a.types(ancestors), b.types(ancestors)
+                    fitting = [
+                        r
+                        for r in rels
+                        if ta & set(r.domain_expanded) and tb & set(r.range_expanded)
+                    ]
+                    if len(fitting) == 1:
+                        ctx.relations.append(
+                            RelationCandidate(
+                                subject=a,
+                                predicate=fitting[0].iri,
+                                object=b,
+                                score=0.5,
+                                extractor="rules",
+                                sentence=sent.index,
+                            )
+                        )
+
+    def _sentence_lemmas(self, ctx: Context) -> dict[int, list[tuple[int, str]]]:
+        out: dict[int, list[tuple[int, str]]] = defaultdict(list)
+        units = {u.index: u for u in ctx.doc.units}
+        for sent in ctx.sentences:
+            sdoc = ctx.spacy_docs.get(sent.unit)
+            if sdoc is None:
+                continue
+            base = units[sent.unit].start
+            for tok in sdoc:
+                pos = base + tok.idx
+                if sent.start <= pos < sent.end:
+                    lemma = (tok.lemma_ or tok.text).lower()
+                    out[sent.index].append((pos, lemma))
+                    out[sent.index].append((pos, tok.text.lower()))
+        return out
+
+    # ---------------------------------------------------------------- relex
+
+    def _relex(self, ctx: Context, ancestors: dict[str, list[str]]) -> None:
+        """GLiNER-relex with its own entity detection; heads and tails are aligned to the
+        mentions already found (best overlap), otherwise they become new entity mentions or
+        literal values."""
+        model = load_gliner(self.loader, "gliner-relex-base")
+        labels = gliner_labels(ctx.profile, int(self.options.get("gliner_all_concepts_max", 60)))
+        props: dict[str, str] = {}
+        for r in ctx.profile.body.relations:
+            props.setdefault(relation_label(r.label), r.iri)
+        for v in ctx.profile.body.values:
+            props.setdefault(relation_label(v.label), v.iri)
+        value_props = {v.iri: v for v in ctx.profile.body.values}
+        rel_by_iri = {r.iri: r for r in ctx.profile.body.relations}
+        class_labels = sorted(labels)[:25]
+        entity_labels = class_labels + (sorted(_LITERAL_LABELS) if value_props else [])
+        if not ctx.sentences or not props:
+            return
+        texts = [ctx.doc.text[s.start : s.end] for s in ctx.sentences]
+        _ents, rels = model.inference(
+            texts=texts,
+            labels=entity_labels,
+            relations=sorted(props),
+            flat_ner=True,
+            threshold=ctx.threshold("mention", 0.5),
+            relation_threshold=ctx.threshold("relation", 0.6),
+            return_relations=True,
+            batch_size=8,
+        )
+        for sent, predicted in zip(ctx.sentences, rels, strict=True):
+            for r in predicted:
+                prop = props.get(r["relation"])
+                if prop is None:
+                    continue
+                score = round(float(r["score"]), 6)
+                head = self._align(ctx, sent, r["head"], labels, as_value=False)
+                if not isinstance(head, Mention):
+                    continue
+                if prop in value_props:
+                    vp = value_props[prop]
+                    tail = self._align(ctx, sent, r["tail"], labels, as_value=True)
+                    if not isinstance(tail, ValueMention):
+                        continue
+                    value = convert(tail, vp.unit) if tail.kind == "number" else tail.value
+                    if value is None or not self._fits(head.types(ancestors), vp.domain_expanded):
+                        continue
+                    bound = tail.model_copy(update={"value": value, "unit": vp.unit})
+                    ctx.relations.append(
+                        RelationCandidate(
+                            subject=head,
+                            predicate=prop,
+                            object=bound,
+                            score=score,
+                            extractor="relex",
+                            sentence=sent.index,
+                        )
+                    )
+                    continue
+                rel = rel_by_iri[prop]
+                literal_tail = str(r["tail"].get("type") or "") in _LITERAL_LABELS
+                if not rel.range and literal_tail:
+                    # No declared range: a literal tail ("publication date": 2010) is allowed.
+                    value = self._align(ctx, sent, r["tail"], labels, as_value=True)
+                    if isinstance(value, ValueMention) and self._fits(
+                        head.types(ancestors), rel.domain_expanded
+                    ):
+                        ctx.relations.append(
+                            RelationCandidate(
+                                subject=head,
+                                predicate=prop,
+                                object=value,
+                                score=score,
+                                extractor="relex",
+                                sentence=sent.index,
+                            )
+                        )
+                    continue
+                tail = self._align(ctx, sent, r["tail"], labels, as_value=False)
+                if not isinstance(tail, Mention) or tail.id == head.id:
+                    continue
+                if self._fits(head.types(ancestors), rel.domain_expanded) and self._fits(
+                    tail.types(ancestors), rel.range_expanded
+                ):
+                    ctx.relations.append(
+                        RelationCandidate(
+                            subject=head,
+                            predicate=prop,
+                            object=tail,
+                            score=score,
+                            extractor="relex",
+                            sentence=sent.index,
+                        )
+                    )
+
+    def _align(
+        self,
+        ctx: Context,
+        sent: Any,
+        span: dict[str, Any],
+        labels: dict[str, list[str]],
+        as_value: bool,
+    ) -> Mention | ValueMention | None:
+        start, end = sent.start + int(span["start"]), sent.start + int(span["end"])
+        if as_value:
+            for v in ctx.values:
+                if v.start < end and start < v.end:
+                    return v
+            text = ctx.doc.text[start:end]
+            return ValueMention(
+                start=start,
+                end=end,
+                text=text,
+                sentence=sent.index,
+                value=text.strip().strip('"'),
+                datatype=None,
+                unit=None,
+                kind="string",
+            )
+        best: Mention | None = None
+        best_overlap = 0
+        for m in ctx.mentions:
+            if m.sentence != sent.index or not (m.iri or m.entity_class):
+                continue
+            overlap = min(end, m.end) - max(start, m.start)
+            if overlap > best_overlap:
+                best, best_overlap = m, overlap
+        if best is not None and best_overlap >= 0.5 * (end - start):
+            return best
+        label = str(span.get("type") or "")
+        classes = labels.get(label)
+        if not classes:
+            return None
+        start, end = trim_span(ctx.doc.text, start, end)
+        if start >= end:
+            return None
+        m = Mention(
+            id=mention_id(ctx.doc.sha256, start, end, "relex"),
+            start=start,
+            end=end,
+            text=ctx.doc.text[start:end],
+            sentence=sent.index,
+            page=sent.page,
+            extractor="relex",
+            score=0.6,
+            entity_class=classes[0],
+        )
+        ctx.mentions.append(m)
+        return m

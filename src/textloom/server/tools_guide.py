@@ -6,6 +6,7 @@ source that cannot be read goes to ``unavailable`` and only its signals are skip
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from mcp.server.mcpserver import MCPServer
@@ -15,8 +16,10 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from textloom.core.corpora import document_counts
 from textloom.core.next_steps import (
+    BenchmarkState,
     CorpusState,
     GuideResult,
+    JobState,
     OntologyState,
     SetupState,
     WorkspaceState,
@@ -29,7 +32,15 @@ from textloom.core.workspaces import get_workspace_row, list_workspaces
 from textloom.ontology.loaders import describe_source
 from textloom.server.auth import require_scope
 from textloom.server.results import ok, typed_errors
-from textloom.state.models import Corpus, Preview
+from textloom.state.models import (
+    BenchmarkRun,
+    Corpus,
+    Document,
+    Job,
+    JobDocument,
+    Preview,
+    utcnow,
+)
 from textloom.state.models import Profile as ProfileRow
 
 
@@ -77,9 +88,56 @@ def gather_setup(services: Services) -> tuple[SetupState, list[str]]:
             loaded_sources=loaded,
             corpora=corpora,
             allowed_buckets=[b.uri for b in cfg.buckets],
+            default_preset=cfg.default_preset,
         ),
         unavailable,
     )
+
+
+def _job_state(job: Job | None, s: Any) -> JobState | None:
+    if job is None:
+        return None
+    items = list(s.scalars(select(JobDocument.state).where(JobDocument.job_id == job.id)))
+    r = job.report or {}
+    return JobState(
+        id=job.id,
+        status=job.status,
+        profile_hash=job.profile_hash,
+        pipeline_hash=job.pipeline_hash,
+        documents=len(items),
+        failed=sum(1 for st in items if st == "failed"),
+        facts=dict(r.get("facts_by_status", {})),
+        documents_without_facts=int(r.get("documents_without_facts_count", 0)),
+        facts_by_predicate=dict(r.get("facts_by_predicate", {})),
+        rejected_by_predicate=dict(r.get("rejected_by_predicate", {})),
+        rejected_by_rule=dict(r.get("rejected_by_rule", {})),
+        classes_with_facts=len(r.get("coverage_by_class", {})),
+    )
+
+
+def _benchmark_state(services: Services, preset: str, s: Any) -> BenchmarkState:
+    from textloom.pipeline.presets import PRESETS
+
+    cfg = PRESETS.get(preset)
+    if cfg is None:
+        return BenchmarkState()
+    config_hash = cfg.config_hash()
+    runs = list(
+        s.scalars(
+            select(BenchmarkRun)
+            .where(BenchmarkRun.config_hash == config_hash, BenchmarkRun.status == "succeeded")
+            .order_by(BenchmarkRun.created_at.desc())
+            .limit(2)
+        )
+    )
+    regression: dict[str, Any] | None = None
+    if len(runs) == 2 and runs[0].subset == runs[1].subset:
+        new, old = (r.metrics.get("f1", 0.0) for r in runs)
+        regression = {
+            "drop": round(old - new, 4),
+            "args": {"run_a": runs[1].id, "run_b": runs[0].id},
+        }
+    return BenchmarkState(runs_for_config=len(runs), regression=regression)
 
 
 def gather_workspace(services: Services, ref: str) -> WorkspaceState:
@@ -90,6 +148,34 @@ def gather_workspace(services: Services, ref: str) -> WorkspaceState:
         preview = s.scalar(
             select(Preview).where(Preview.workspace_id == ws.id).order_by(Preview.id.desc())
         )
+        active = s.scalar(
+            select(Job)
+            .where(Job.workspace_id == ws.id, Job.status.in_(("queued", "running")))
+            .order_by(Job.created_at.desc())
+        )
+        last = s.scalar(
+            select(Job)
+            .where(Job.workspace_id == ws.id, Job.status.in_(("succeeded", "partial", "failed")))
+            .order_by(Job.created_at.desc())
+        )
+        changed = 0
+        if last is not None and corpus is not None:
+            in_last = set(
+                s.scalars(select(JobDocument.document_id).where(JobDocument.job_id == last.id))
+            )
+            for d in s.scalars(
+                select(Document).where(
+                    Document.corpus_id == corpus.id, Document.state.in_(("registered", "parsed"))
+                )
+            ):
+                if d.id not in in_last or (
+                    d.change in ("added", "changed")
+                    and _aware(d.updated_at) > _aware(last.created_at)
+                ):
+                    changed += 1
+        hours = None
+        if corpus is not None and corpus.refreshed_at is not None:
+            hours = (utcnow() - _aware(corpus.refreshed_at)).total_seconds() / 3600
         return WorkspaceState(
             id=ws.id,
             name=ws.name,
@@ -106,7 +192,17 @@ def gather_workspace(services: Services, ref: str) -> WorkspaceState:
             ontology=_ontology_state(services, row, ws.ontology_source),
             last_preview_profile_hash=preview.profile_hash if preview else None,
             last_preview_pipeline_hash=preview.pipeline_hash if preview else None,
+            active_job=_job_state(active, s),
+            last_job=_job_state(last, s),
+            changed_documents=changed,
+            hours_since_refresh=hours,
+            benchmark=_benchmark_state(services, ws.preset, s),
         )
+
+
+def _aware(dt: datetime) -> datetime:
+    """SQLite returns naive datetimes; they are stored as UTC."""
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
 
 
 GoalArg = Literal["auto", "setup", "extract", "review", "evaluate"]

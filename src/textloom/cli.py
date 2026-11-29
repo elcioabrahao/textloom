@@ -59,12 +59,30 @@ def serve(
 
 
 @app.command()
-def worker() -> None:
-    """Run an NLP worker (extraction jobs arrive in M1)."""
-    typer.echo(
-        "The worker has no jobs to run yet: extraction jobs arrive in milestone M1.", err=True
-    )
-    raise typer.Exit(code=0)
+def worker(
+    once: Annotated[bool, typer.Option(help="process what is queued, then exit")] = False,
+    poll: Annotated[float, typer.Option(help="seconds between polls when idle")] = 2.0,
+) -> None:
+    """Run an NLP worker: lease document items of extraction jobs, then benchmark runs."""
+    import time
+
+    from textloom.core.jobs import run_worker, worker_id
+    from textloom.core.services import Services
+
+    try:
+        services = Services.from_settings(Settings())
+    except TextloomError as exc:
+        _fail(exc)
+        return
+    owner = worker_id()
+    typer.echo(f"worker {owner} started", err=True)
+    while True:
+        done = run_worker(services, owner=owner)
+        if done:
+            typer.echo(f"processed {done} document(s)", err=True)
+        if once:
+            break
+        time.sleep(poll)
 
 
 @app.command("compile-profile")
@@ -122,6 +140,139 @@ def parse(path: Path) -> None:
         return
     json.dump(doc.model_dump(mode="json", exclude={"text"}), sys.stdout, indent=2)
     sys.stdout.write("\n")
+
+
+models_app = typer.Typer(help="Model registry: list and pre-download models (NFR-DEP-02).")
+app.add_typer(models_app, name="models")
+
+
+@models_app.command("list")
+def models_list() -> None:
+    """Registered models, licences and whether the policy allows them."""
+    from textloom.models_registry import registry_report
+
+    policy = Settings().file_config.licences
+    for m in registry_report(policy):
+        flag = "allowed" if m["allowed"] else "blocked"
+        typer.echo(f"{m['key']:<22} {m['hub_id']:<62} {m['licence']:<36} {flag}")
+
+
+@models_app.command("download")
+def models_download(
+    keys: Annotated[
+        list[str] | None, typer.Argument(help="registry keys (default: all allowed)")
+    ] = None,
+) -> None:
+    """Download allowed Hub models at their pinned revisions into TEXTLOOM_MODEL_CACHE."""
+    from huggingface_hub import (  # pyright: ignore[reportMissingTypeStubs]
+        snapshot_download,  # pyright: ignore[reportUnknownVariableType]
+    )
+
+    from textloom.models_registry import REGISTRY, require_model
+
+    settings = Settings()
+    policy = settings.file_config.licences
+    wanted = keys or [e.key for e in REGISTRY if policy.is_allowed(e.licence)]
+    for key in wanted:
+        try:
+            entry = require_model(key, policy)
+        except TextloomError as exc:
+            _fail(exc)
+            return
+        if not entry.hub_id.count("/") or entry.hub_id.startswith("spacy/"):
+            typer.echo(f"skip {key}: installed as a Python package (uv sync --group models)")
+            continue
+        path = snapshot_download(
+            entry.hub_id,
+            revision=entry.revision,
+            cache_dir=str(settings.model_cache),
+            # Weights as safetensors only, plus configs, tokenizers and pooling configs.
+            allow_patterns=["*.json", "*.safetensors", "*.model", "*.txt", "*.md", "1_Pooling/*"],
+        )
+        typer.echo(f"ok {key} -> {path}")
+
+
+@app.command()
+def bench(
+    benchmark: Annotated[str, typer.Argument(help="text2kgbench")] = "text2kgbench",
+    subset: Annotated[str, typer.Option(help="ci (203 sentences) or full")] = "ci",
+    systems: Annotated[
+        str, typer.Option(help="comma-separated systems")
+    ] = "rules,hybrid,hybrid+adjudicator,llm-only",
+    runs: Annotated[int, typer.Option(help="runs for non-deterministic (LLM) systems")] = 3,
+    data: Annotated[Path, typer.Option(help="benchmark data root")] = Path("benchmarks/data"),
+    out: Annotated[Path | None, typer.Option(help="write the Markdown report here")] = None,
+    json_out: Annotated[Path | None, typer.Option("--json", help="write metrics as JSON")] = None,
+) -> None:
+    """Run a benchmark through the normal pipeline (FR-EVAL-01..03, FR-EVAL-06)."""
+    if benchmark != "text2kgbench":
+        raise typer.BadParameter("only text2kgbench is available in this version")
+    import importlib.util
+
+    from textloom.evaluation.harness import SYSTEMS, report_markdown, run_benchmark
+    from textloom.models_registry import registry_report
+
+    spec = importlib.util.spec_from_file_location(
+        "fetch_text2kgbench",
+        Path(__file__).resolve().parents[2] / "benchmarks" / "fetch_text2kgbench.py",
+    )
+    if spec is None or spec.loader is None:  # installed package without the script
+        root = next((data / "text2kgbench").iterdir())
+    else:
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        root = module.fetch(data)
+    chosen = [s.strip() for s in systems.split(",") if s.strip()]
+    unknown = sorted(set(chosen) - set(SYSTEMS))
+    if unknown:
+        raise typer.BadParameter(f"unknown systems {unknown}; use {list(SYSTEMS)}")
+    settings = Settings()
+
+    def provider_factory() -> object:
+        from textloom.llm import get_provider
+
+        return get_provider(settings.adjudicator_provider or "anthropic")
+
+    try:
+        result = run_benchmark(
+            root,
+            subset=subset,
+            systems=chosen,
+            runs=runs,
+            model_cache=settings.model_cache,
+            policy=settings.file_config.licences,
+            provider_factory=provider_factory,
+            progress=lambda m: typer.echo(m, err=True),
+        )
+    except TextloomError as exc:
+        _fail(exc)
+        return
+    used: set[str] = {"spacy-en-sm"} | (
+        {"gliner-multi", "gliner-relex-base", "minilm-multilingual", "mdeberta-v3-base"}
+        if set(chosen) - {"rules", "llm-only"}
+        else set()
+    )
+    models = [m for m in registry_report(settings.file_config.licences) if m["key"] in used]
+    md = report_markdown(result, __version__, models)
+    if out:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(md, encoding="utf-8")
+    if json_out:
+        json_out.parent.mkdir(parents=True, exist_ok=True)
+        json_out.write_text(
+            json.dumps(
+                {
+                    "subset": subset,
+                    "dataset": result.dataset_commit,
+                    "systems": result.table(),
+                    "runs": result.runs,
+                },
+                indent=2,
+                sort_keys=True,
+            ),
+            encoding="utf-8",
+        )
+    typer.echo(md)
 
 
 @app.command("db-upgrade")

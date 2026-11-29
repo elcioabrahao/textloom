@@ -1,0 +1,174 @@
+"""Pipeline runtime: context, stage protocol, model loading, runner (FR-EXT-01, FR-EXT-09).
+
+Stages are classes registered under the ``textloom.stages`` entry point. A pipeline is the
+list of stage names of a preset (or a benchmark system) plus thresholds. Every model a stage
+loads goes through :class:`ModelLoader`, which checks the licence policy and pins the
+revision from the model registry (FR-LIC-01, FR-LIC-02). Heavy imports happen inside stages,
+so importing this module never loads torch.
+"""
+
+from __future__ import annotations
+
+import os
+import random
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from importlib.metadata import entry_points
+from pathlib import Path
+from typing import Any, ClassVar, Protocol
+
+from textloom.config import LicencePolicy
+from textloom.documents import ParsedDocument
+from textloom.errors import NotFoundError, UpstreamUnavailableError
+from textloom.models_registry import ModelEntry, require_model
+from textloom.ontology.profile import Profile
+from textloom.pipeline.model import Fact, Mention, Sentence, ValueMention
+
+
+@dataclass
+class RelationCandidate:
+    subject: Mention
+    predicate: str
+    object: Mention | ValueMention
+    score: float
+    extractor: str
+    sentence: int
+
+
+@dataclass
+class Context:
+    """Everything a stage may read or write while processing one document."""
+
+    doc: ParsedDocument
+    profile: Profile
+    thresholds: dict[str, float]
+    entity_namespace: str
+    shapes_ttl: str | None = None
+    language: str = "en"
+    sentences: list[Sentence] = field(default_factory=list[Sentence])
+    spacy_docs: dict[int, Any] = field(default_factory=dict[int, Any])  # unit index -> Doc
+    mentions: list[Mention] = field(default_factory=list[Mention])
+    values: list[ValueMention] = field(default_factory=list[ValueMention])
+    relations: list[RelationCandidate] = field(default_factory=list[RelationCandidate])
+    facts: list[Fact] = field(default_factory=list[Fact])
+    timings: dict[str, float] = field(default_factory=dict[str, float])
+    llm_tokens: dict[str, int] = field(default_factory=dict[str, int])
+    notes: list[str] = field(default_factory=list[str])
+
+    def threshold(self, name: str, default: float) -> float:
+        return float(self.thresholds.get(name, default))
+
+    def sentence_of(self, offset: int) -> Sentence | None:
+        for s in self.sentences:
+            if s.start <= offset < s.end:
+                return s
+        return self.sentences[-1] if self.sentences and offset >= self.sentences[-1].end else None
+
+
+class Stage(Protocol):
+    name: ClassVar[str]
+    models: ClassVar[tuple[str, ...]]
+
+    def run(self, ctx: Context) -> None: ...
+
+
+class ModelLoader:
+    """Loads registered models once per process, with pinned revisions (NFR-DEP-02)."""
+
+    def __init__(self, policy: LicencePolicy, cache_dir: Path, offline: bool = False) -> None:
+        self.policy = policy
+        self.cache_dir = cache_dir
+        self.offline = offline
+        self._cache: dict[str, Any] = {}
+
+    def entry(self, key: str) -> ModelEntry:
+        return require_model(key, self.policy)
+
+    def get(self, key: str, factory: Callable[[ModelEntry, str], Any]) -> Any:
+        if key not in self._cache:
+            entry = self.entry(key)
+            if self.offline:
+                os.environ["HF_HUB_OFFLINE"] = "1"
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                self._cache[key] = factory(entry, str(self.cache_dir))
+            except OSError as exc:
+                raise UpstreamUnavailableError(
+                    f"cannot load model {entry.hub_id}@{entry.revision[:12]}: {exc}"[:400],
+                    hint="Download the models into TEXTLOOM_MODEL_CACHE at build time "
+                    "(offline mode forbids runtime downloads), or check network access.",
+                ) from exc
+        return self._cache[key]
+
+    def memo(self, key: str, factory: Callable[[], Any]) -> Any:
+        """Cache a resource that is not a registered model (e.g. ``spacy.blank``)."""
+        if key not in self._cache:
+            self._cache[key] = factory()
+        return self._cache[key]
+
+    def loaded(self) -> list[str]:
+        return sorted(self._cache)
+
+
+def stage_classes() -> dict[str, type[Any]]:
+    out: dict[str, type[Any]] = {}
+    for ep in entry_points(group="textloom.stages"):
+        out[ep.name] = ep.load()
+    return out
+
+
+class Pipeline:
+    def __init__(self, stages: list[Any], thresholds: dict[str, float]) -> None:
+        self.stages = stages
+        self.thresholds = thresholds
+
+    @classmethod
+    def build(
+        cls,
+        stage_names: list[str],
+        thresholds: dict[str, float],
+        loader: ModelLoader,
+        options: dict[str, Any] | None = None,
+    ) -> Pipeline:
+        available = stage_classes()
+        stages: list[Any] = []
+        for name in stage_names:
+            if name == "parse":
+                continue  # parsing happens before the pipeline (documents arrive parsed)
+            if name not in available:
+                raise NotFoundError(
+                    f"pipeline stage {name!r} is not installed",
+                    hint="Install the worker extra (textloom[nlp]) or remove the stage.",
+                )
+            stages.append(available[name](loader=loader, options=options or {}))
+        return cls(stages, thresholds)
+
+    def run(
+        self,
+        doc: ParsedDocument,
+        profile: Profile,
+        entity_namespace: str,
+        shapes_ttl: str | None = None,
+    ) -> Context:
+        random.seed(0)  # FR-EXT-09: fixed seeds
+        try:
+            import torch
+
+            torch.manual_seed(0)  # pyright: ignore[reportUnknownMemberType]
+        except ImportError:  # pragma: no cover - server-only installs
+            pass
+        ctx = Context(
+            doc=doc,
+            profile=profile,
+            thresholds=self.thresholds,
+            entity_namespace=entity_namespace,
+            shapes_ttl=shapes_ttl,
+            language=doc.language or "en",
+        )
+        for stage in self.stages:
+            t0 = time.perf_counter()
+            stage.run(ctx)
+            ctx.timings[stage.name] = ctx.timings.get(stage.name, 0.0) + (time.perf_counter() - t0)
+        ctx.facts.sort(key=lambda f: (f.status, f.id))
+        return ctx

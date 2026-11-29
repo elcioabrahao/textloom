@@ -187,7 +187,7 @@ of steps with the tool and arguments to call when the user agrees.
 | TC-6 | RDF: **rdflib**; validation **pyshacl**. |
 | TC-7 | Storage access: **fsspec** (with `s3fs`, `gcsfs`, `adlfs` as extras) or **obstore**; decide in an ADR at M0. |
 | TC-8 | Parsing: **Docling** (default). `unstructured` MAY be offered as a plugin. |
-| TC-9 | NLP: **spaCy** (core), **GLiNER** (`gliner` package; core), **sentence-transformers** (core), **Stanza** (extra `textloom[stanza]`). Stanford **CoreNLP** only through an out-of-process adapter to a server the operator runs (GPL; never imported or shipped). |
+| TC-9 | NLP: **spaCy** (core; chosen for its English pipeline, matchers and plugin system, not for language coverage), **GLiNER** (`gliner` package; core), **sentence-transformers** (core), **Stanza** (extra `textloom[stanza]`). Stanford **CoreNLP** only through an out-of-process adapter to a server the operator runs (GPL; never imported or shipped). |
 | TC-10 | Persistence: **SQLAlchemy 2** with SQLite (default) or PostgreSQL; **Alembic** migrations. |
 | TC-11 | Observability: **OpenTelemetry**; JSON logging. |
 | TC-12 | Heavy dependencies (torch, transformers, Docling models) live only in the worker extra `textloom[nlp]`; the MCP server image without workers MUST start without them. |
@@ -218,7 +218,7 @@ of steps with the tool and arguments to call when the user agrees.
 | FR-ONT-03 | MUST | Compilation is deterministic: the same ontology bytes and compiler version produce the same profile hash. The profile records the ontology source, release/tag and content hash. |
 | FR-ONT-04 | MUST | Compilation reports **guidance quality**: classes without labels or definitions, object properties without domain/range, concepts with no synonyms, labels shared by several concepts (ambiguity). The guide uses this report (§6.9). |
 | FR-ONT-05 | SHOULD | Workspace-level overrides without editing the ontology: thresholds per class, excluded classes, local synonyms, stop-terms. Overrides are part of the profile hash. |
-| FR-ONT-06 | SHOULD | Multilingual labels (`@pt`, `@en`, …): pick labels and models by the document's detected language. |
+| FR-ONT-06 | SHOULD | Multilingual labels (`@en`, `@pt`, …): pick labels by the document's detected language, and pick models through the language pack for that language when one is installed (FR-EXT-11). |
 | FR-ONT-07 | MUST | Detect a newer release at the ontology source (Lakeloom tag or Git tag) and expose it to the guide as `ontology_outdated`. |
 
 ### 6.3 Workspaces (FR-WS)
@@ -244,6 +244,7 @@ of steps with the tool and arguments to call when the user agrees.
 | FR-EXT-08 | MAY | LLM adjudication only for items below a threshold, constrained to choose among options produced by extractors (or "none"). Off by default, provider-agnostic, labelled `ai_adjudicated` in provenance, with token cost recorded. |
 | FR-EXT-09 | MUST | Reproducibility: the same corpus snapshot, profile hash, pipeline configuration and pinned model revisions produce the same results (fixed seeds, deterministic ordering). |
 | FR-EXT-10 | MUST | Jobs are resumable per document; a failure in one document never loses the work done on others. |
+| FR-EXT-11 | SHOULD | **Language packs as plugins.** English is the primary language and the only one the default install supports fully. Other languages are added by language packs registered through an entry point (`textloom.languages`). A pack declares the language code, the linguistic pipeline (spaCy or another tokenizer, lemmatizer, NER), the models it loads with their licences (model registry, FR-LIC-*), and language resources (articles and stop words, number and date formats, unit words, label-variant rules, NER-to-class words). Without a pack, a document in another language is processed with a language-neutral fallback (tokens and sentences only) and the job report says so. |
 
 ### 6.5 Validation (FR-VAL)
 
@@ -512,7 +513,7 @@ adjudicator configuration is evaluated against that.
 | Q-2 | Relation-extraction model | GLiNER-relex if its model licence is confirmed permissive; else GLiNER2 (Apache-2.0) multi-task + `DependencyMatcher` rules. GLiREL (CC BY-NC-SA weights) only for evaluation. |
 | Q-3 | fsspec or obstore | fsspec (wider ecosystem); revisit if throughput is a problem. |
 | Q-4 | Do facts (instances) go to Lakeloom? | No. Lakeloom governs the model; facts go to exports or a triple store. |
-| Q-5 | Language support in v1 | English and Portuguese labels and models; others best effort. |
+| Q-5 | Language support in v1 | **English is the primary language** (documents, models, benchmarks). Other languages only through language packs (FR-EXT-11); v1 ships the plugin interface and the English pack. A Portuguese pack is a candidate example, not a v1 commitment (ADR 0014). |
 | Q-6 | Licence of Text2KGBench-LettrIA and Re-DocRED data | Confirm before committing any sample; until then, download scripts only. |
 | Q-7 | Does Lakeloom need a new tool for document-sourced proposals? | Not for v1: use existing `propose_*` tools and put document provenance in the rationale/`note` field; propose a structured `source_type=document` field to Lakeloom as a follow-up (see `docs/lakeloom-integration.md`). |
 

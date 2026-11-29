@@ -97,6 +97,14 @@ class LakeloomConfig(_Strict):
     )
 
 
+class ExportConfig(_Strict):
+    """An allowed export destination (NFR-SEC-06): agents name it, never pass a URL."""
+
+    name: str
+    uri: str
+    storage_options: dict[str, str] = Field(default_factory=dict[str, str])
+
+
 class LicencePolicy(_Strict):
     """FR-LIC-02: only permissive licences load unless the operator opts in."""
 
@@ -118,8 +126,13 @@ class GuideThresholds(_Strict):
     detector in ``core/next_steps.py``."""
 
     g3_failed_document_share: float = 0.1
+    g9_refresh_hours: float = 24.0
     g11_min_issues: int = 1
     g11_ambiguous_min: int = 1
+    g12_documents_without_facts_share: float = 0.5
+    g13_rejection_share: float = 0.3
+    g13_min_rejected: int = 3
+    g14_regression_f1: float = 0.02
 
 
 class ParsingConfig(_Strict):
@@ -133,6 +146,8 @@ class FileConfig(_Strict):
     """The operator configuration file (``TEXTLOOM_CONFIG_FILE``)."""
 
     buckets: tuple[BucketConfig, ...] = ()
+    exports: tuple[ExportConfig, ...] = ()
+    default_preset: str = "balanced"
     ontology_sources: tuple[OntologySourceConfig, ...] = ()
     lakeloom: LakeloomConfig = Field(default_factory=LakeloomConfig)
     licences: LicencePolicy = Field(default_factory=LicencePolicy)
@@ -175,6 +190,7 @@ class Settings(BaseSettings):
     max_pages: int = 2000
     adjudicator_provider: str | None = None
     guide_max_steps: int = 5
+    benchmark_data: Path = Path("benchmarks/data")
 
     @cached_property
     def file_config(self) -> FileConfig:

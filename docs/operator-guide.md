@@ -10,10 +10,19 @@ uv sync                         # server only (no torch, no Docling)
 uv sync --extra nlp             # + Docling, needed to parse PDF and DOCX
 uv sync --extra cloud           # + s3fs, gcsfs, adlfs
 
+uv sync --extra nlp --group models   # worker: Docling, spaCy (+ en_core_web_sm), GLiNER, ...
+uv run textloom models download       # pinned model revisions into TEXTLOOM_MODEL_CACHE
+uv run textloom models list           # models, licences, allowed or blocked
+
 uv run textloom db-upgrade
 uv run textloom serve                     # stdio (local assistant)
 uv run textloom serve --transport http    # Streamable HTTP at /mcp, /healthz, /readyz
+uv run textloom worker                    # runs extraction jobs and benchmark runs
+uv run textloom bench --subset ci         # Text2KGBench (downloads the data on first use)
 ```
+
+With `TEXTLOOM_ENV=production` models are never downloaded at run time: run
+`textloom models download` when building the worker image (NFR-DEP-02).
 
 ## Environment
 
@@ -28,6 +37,11 @@ uv run textloom serve --transport http    # Streamable HTTP at /mcp, /healthz, /
 | `TEXTLOOM_CACHE_DIR` | `/data/cache` | Git checkouts of ontology releases |
 | `TEXTLOOM_MAX_DOC_MB`, `TEXTLOOM_MAX_PAGES` | `100`, `2000` | Per-document limits |
 | `TEXTLOOM_GUIDE_MAX_STEPS` | `5` | Default `limit` of `get_next_steps` |
+| `TEXTLOOM_MODEL_CACHE` | `/models` | Hugging Face model cache (pinned revisions) |
+| `TEXTLOOM_ADJUDICATOR_PROVIDER` | unset | `anthropic` enables the adjudicator and LLM benchmark systems |
+| `TEXTLOOM_LLM_MODEL` | `claude-haiku-5-5` | Model for the LLM provider |
+| `TEXTLOOM_BENCHMARK_DATA` | `benchmarks/data` | Where benchmark data is downloaded |
+| `ANTHROPIC_API_KEY` | — | Credential read by the Anthropic SDK (never logged) |
 
 Secrets come from the environment or `*_FILE`; they are never logged or returned.
 
@@ -44,7 +58,9 @@ See [`deploy/textloom.example.yaml`](../deploy/textloom.example.yaml). Sections:
 - `lakeloom`: endpoint, token URL and the mapping of Lakeloom tool and resource names.
 - `licences`: allowed licences; `opt_in` enables others and flags them in `get_server_info`.
 - `parsing`: `native` PDF pipeline (no models) or `standard` (layout model, see ADR 0006).
-- `guide`: thresholds of guide signals.
+- `exports`: allowed export destinations (`name`, `uri`) for `export_results`.
+- `default_preset`: the preset the guide proposes for new workspaces (default `balanced`).
+- `guide`: thresholds of guide signals (G3, G9, G11, G12, G13, G14; see `core/next_steps.py`).
 - `scope_groups`: IdP groups to Textloom scopes (`textloom:read`, `run`, `review`,
   `submit`, `admin`).
 

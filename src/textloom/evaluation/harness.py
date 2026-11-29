@@ -1,0 +1,315 @@
+"""Benchmark harness: four systems on the same sentences (FR-EVAL-01..03, FR-EVAL-06).
+
+Systems (docs/benchmarks/README.md):
+
+- ``rules``: spaCy NER typed by label words, ontology labels, values and dependency-free cue
+  rules, then validation. No learned extraction model beyond spaCy.
+- ``hybrid``: the ``balanced`` preset (GLiNER mentions, GLiNER-relex, linking, validation).
+- ``hybrid+adjudicator``: ``balanced+adjudicator``; the LLM only chooses among candidates.
+- ``llm-only``: the LLM extracts triples with the ontology and two training examples in the
+  prompt (Text2KGBench's baseline method), with structured output; no validation.
+
+Every benchmark ontology goes through the normal profile compiler. Predicted triples are the
+non-rejected facts (class assertions excluded), written as surface subject, relation label,
+surface object.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import statistics
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from textloom.config import LicencePolicy
+from textloom.evaluation.metrics import OntologyScore, Triple, global_average, score_sentence
+from textloom.evaluation.text2kgbench import Item, Ontology, base_iri, iter_items, to_turtle
+from textloom.ontology.compiler import compile_profile
+from textloom.ontology.loaders import OntologyBundle
+from textloom.ontology.profile import Profile
+from textloom.pipeline.presets import PRESETS
+from textloom.pipeline.runtime import ModelLoader, Pipeline
+from textloom.stages.parse_text import parse_text
+
+SYSTEMS = ("rules", "hybrid", "hybrid+adjudicator", "llm-only")
+# USD per million tokens, read from the Claude API reference on 2026-11-29.
+PRICES = {
+    "claude-haiku-5-5": (0.10, 0.50),
+    "claude-sonnet-5-5": (2.00, 10.00),
+    "claude-opus-5-5": (4.00, 20.00),
+}
+
+_RULES = {
+    "stages": [
+        "linguistic",
+        "mentions_lexical",
+        "mentions_ner",
+        "linking",
+        "values",
+        "relations",
+        "validation",
+    ],
+    "thresholds": {"review_below": 0.0},
+    "options": {"relation_extractors": ["rules"], "relation_window": 0},
+}
+
+
+def system_spec(system: str) -> dict[str, Any]:
+    if system == "rules":
+        return _RULES
+    preset = {"hybrid": "balanced", "hybrid+adjudicator": "balanced+adjudicator"}[system]
+    p = PRESETS[preset]
+    return {"stages": p.stages, "thresholds": p.thresholds, "options": dict(p.options)}
+
+
+def config_hash(system: str) -> str:
+    """Matches ``PipelineConfig.config_hash()`` for preset-based systems (guide signal G14)."""
+    if system in ("hybrid", "hybrid+adjudicator"):
+        return PRESETS["balanced" if system == "hybrid" else "balanced+adjudicator"].config_hash()
+    return hashlib.sha256(f"{system}:{sorted(_RULES.items())}".encode()).hexdigest()
+
+
+@dataclass
+class SystemResult:
+    system: str
+    per_ontology: list[OntologyScore]
+    seconds: list[float]
+    input_tokens: int = 0
+    output_tokens: int = 0
+    model: str | None = None
+    predictions: dict[str, list[Triple]] = field(default_factory=dict[str, list[Triple]])
+
+    def summary(self) -> dict[str, Any]:
+        g = global_average(self.per_ontology)
+        n = sum(o.sentences for o in self.per_ontology)
+        lat = sorted(self.seconds)
+        p95 = lat[min(len(lat) - 1, int(0.95 * len(lat)))] if lat else 0.0
+        usd = None
+        if self.model in PRICES:
+            pin, pout = PRICES[self.model]
+            usd = (self.input_tokens * pin + self.output_tokens * pout) / 1e6
+        return {
+            **g,
+            "sentences": n,
+            "cpu_seconds_per_1000": round(sum(self.seconds) / max(n, 1) * 1000, 2),
+            "p95_seconds": round(p95, 4),
+            "llm_tokens": {"input": self.input_tokens, "output": self.output_tokens},
+            "llm_usd_per_1000": round(usd / max(n, 1) * 1000, 4) if usd is not None else None,
+            "model": self.model,
+        }
+
+
+_UNIT_TAIL = re.compile(r"^\s*([-+]?[\d.,/ ]+\d)\b.*$")
+
+
+def _surface_object(fact: Any) -> str:
+    if fact.object_is_literal:
+        text = fact.object_label.strip().strip('"')
+        m = _UNIT_TAIL.match(text)
+        return m.group(1).strip() if m and fact.datatype and "string" not in fact.datatype else text
+    return fact.object_label
+
+
+def profile_for(onto: Ontology) -> Profile:
+    bundle = OntologyBundle(
+        source_name=onto.id,
+        kind="file",
+        locator=f"text2kgbench:{onto.id}",
+        release=None,
+        ontology_bytes=to_turtle(onto),
+        ontology_format="turtle",
+    )
+    return compile_profile(bundle)
+
+
+def run_pipeline_system(
+    system: str,
+    items: list[Item],
+    loader: ModelLoader,
+    provider: Any = None,
+    progress: Callable[[str], None] | None = None,
+) -> SystemResult:
+    spec = system_spec(system)
+    options = dict(spec["options"])
+    if provider is not None:
+        options["provider"] = provider
+    pipe = Pipeline.build(spec["stages"], spec["thresholds"], loader, options)
+    result = SystemResult(
+        system=system, per_ontology=[], seconds=[], model=getattr(provider, "model", None)
+    )
+    if items and items[0].sentences:  # warm-up: load models outside the timings
+        warm = items[0].sentences[0].text.encode("utf-8")
+        pipe.run(
+            parse_text(warm, uri="warmup", sha256="0", media_type="text/plain"),
+            profile_for(items[0].ontology),
+            "urn:warmup:",
+        )
+    for item in items:
+        profile = profile_for(item.ontology)
+        prefix = base_iri(item.ontology.id) + "prop/"
+        labels = [c["label"] for c in item.ontology.concepts]
+        score = OntologyScore(ontology=item.ontology.id, sentences=len(item.sentences))
+        for sent in item.sentences:
+            data = sent.text.encode("utf-8")
+            doc = parse_text(
+                data,
+                uri=f"text2kgbench:{sent.id}",
+                sha256=hashlib.sha256(data).hexdigest(),
+                media_type="text/plain",
+            )
+            doc = doc.model_copy(update={"language": "en"})
+            t0 = time.perf_counter()
+            ctx = pipe.run(doc, profile, base_iri(item.ontology.id) + "entity/")
+            result.seconds.append(time.perf_counter() - t0)
+            triples = [
+                (f.subject_label, f.predicate.removeprefix(prefix), _surface_object(f))
+                for f in ctx.facts
+                if f.status != "rejected" and f.kind != "class_assertion"
+            ]
+            result.predictions[sent.id] = triples
+            score.scores.append(
+                score_sentence(
+                    sent.triples, triples, sent.text, item.ontology.relation_labels, labels
+                )
+            )
+        result.per_ontology.append(score)
+        if progress:
+            progress(f"{system} {item.ontology.id}: f1={score.average()['f1']:.3f}")
+    if provider is not None:
+        result.input_tokens = provider.usage.input_tokens
+        result.output_tokens = provider.usage.output_tokens
+    return result
+
+
+def llm_instructions(onto: Ontology) -> str:
+    concepts = ", ".join(sorted({c["label"] for c in onto.concepts}))
+    rels = "; ".join(
+        f"{r['label']} ({r['domain'] or 'any'} -> {r['range'] or 'any'})" for r in onto.relations
+    )
+    return (
+        "Extract knowledge-graph triples from the passage using only this ontology.\n"
+        f"Concepts: {concepts}.\nRelations (domain -> range): {rels}.\n"
+        "Return every triple the passage states: subject and object as they appear in the "
+        "text, relation exactly as one of the relation labels. Follow the examples."
+    )
+
+
+def run_llm_only(
+    items: list[Item], provider: Any, progress: Callable[[str], None] | None = None
+) -> SystemResult:
+    result = SystemResult(system="llm-only", per_ontology=[], seconds=[], model=provider.model)
+    for item in items:
+        labels = [c["label"] for c in item.ontology.concepts]
+        instructions = llm_instructions(item.ontology)
+        score = OntologyScore(ontology=item.ontology.id, sentences=len(item.sentences))
+        for sent in item.sentences:
+            t0 = time.perf_counter()
+            triples = [
+                (t.subject, t.relation, t.object)
+                for t in provider.extract(sent.text, instructions, item.examples)
+            ]
+            result.seconds.append(time.perf_counter() - t0)
+            result.predictions[sent.id] = triples
+            score.scores.append(
+                score_sentence(
+                    sent.triples, triples, sent.text, item.ontology.relation_labels, labels
+                )
+            )
+        result.per_ontology.append(score)
+        if progress:
+            progress(f"llm-only {item.ontology.id}: f1={score.average()['f1']:.3f}")
+    result.input_tokens = provider.usage.input_tokens
+    result.output_tokens = provider.usage.output_tokens
+    return result
+
+
+@dataclass
+class BenchmarkRunResult:
+    subset: str
+    dataset_commit: str
+    runs: dict[str, list[dict[str, Any]]]
+
+    def table(self) -> dict[str, dict[str, Any]]:
+        out: dict[str, dict[str, Any]] = {}
+        for system, runs in self.runs.items():
+            first = dict(runs[0])
+            f1s = [r["f1"] for r in runs]
+            first["f1_stdev"] = round(statistics.pstdev(f1s), 4) if len(f1s) > 1 else 0.0
+            first["runs"] = len(runs)
+            first["f1"] = round(statistics.mean(f1s), 4)
+            out[system] = first
+        return out
+
+
+def run_benchmark(
+    root: Path,
+    *,
+    subset: str,
+    systems: list[str],
+    runs: int,
+    model_cache: Path,
+    policy: LicencePolicy | None = None,
+    provider_factory: Callable[[], Any] | None = None,
+    progress: Callable[[str], None] | None = None,
+) -> BenchmarkRunResult:
+    items = list(iter_items(root, subset))
+    loader = ModelLoader(policy or LicencePolicy(), model_cache)
+    results: dict[str, list[dict[str, Any]]] = {}
+    for system in systems:
+        needs_llm = system in ("llm-only", "hybrid+adjudicator")
+        deterministic = not needs_llm
+        n = 1 if deterministic else runs
+        for _ in range(n):
+            provider = provider_factory() if needs_llm and provider_factory else None
+            if needs_llm and provider is None:
+                raise ValueError(f"system {system} needs an LLM provider")
+            if system == "llm-only":
+                res = run_llm_only(items, provider, progress)
+            else:
+                res = run_pipeline_system(system, items, loader, provider, progress)
+            results.setdefault(system, []).append(res.summary())
+    commit = root.name if root.name != "data" else root.parent.name
+    return BenchmarkRunResult(subset=subset, dataset_commit=commit, runs=results)
+
+
+def report_markdown(res: BenchmarkRunResult, version: str, models: list[dict[str, Any]]) -> str:
+    t = res.table()
+    lines = [
+        f"# Text2KGBench — subset `{res.subset}` — Textloom {version}",
+        "",
+        f"- Dataset: Text2KGBench commit `{res.dataset_commit}` (Wikidata-TekGen and "
+        "DBpedia-WebNLG test sets). DBpedia-WebNLG derives from WebNLG 3.0 (CC BY-NC-SA 4.0, "
+        "non-commercial); TekGen from CC BY-SA 2.0. Data not redistributed (ADR 0012).",
+        "- Metrics: re-implementation of Text2KGBench `run_eval.py` (ADR 0013). Averages per "
+        "ontology, then the mean over ontologies.",
+        "- Hardware: CPU only.",
+        "",
+        "| System | P | R | F1 | F1 stdev (runs) | Conformance | Subj. halluc. | Obj. halluc. "
+        "| CPU s / 1000 sent. | p95 s / sent. | LLM $ / 1000 sent. |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for system in SYSTEMS:
+        if system not in t:
+            continue
+        r = t[system]
+        usd = "—" if r["llm_usd_per_1000"] is None else f"{r['llm_usd_per_1000']:.4f}"
+        lines.append(
+            f"| {system} | {r['p']:.3f} | {r['r']:.3f} | {r['f1']:.3f} | "
+            f"{r['f1_stdev']:.3f} ({r['runs']}) | {r['oc']:.3f} | {r['sh']:.3f} | "
+            f"{r['oh']:.3f} | {r['cpu_seconds_per_1000']} | {r['p95_seconds']} | {usd} |"
+        )
+    llm = next((r["model"] for r in t.values() if r.get("model")), None)
+    lines += ["", "## Configuration", ""]
+    lines += [f"- {s}: `{system_spec(s)['stages']}`" for s in t if s != "llm-only"]
+    if llm:
+        lines.append(
+            f"- LLM: `{llm}` (structured output, effort low); prices from the Claude "
+            "API reference on 2026-11-29."
+        )
+    lines += ["", "## Models", ""]
+    lines += [f"- {m['hub_id']} @ `{m['revision'][:12]}` — {m['licence']}" for m in models]
+    return "\n".join(lines) + "\n"

@@ -6,6 +6,27 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added — M1 Extraction
+
+- Pipeline runtime with stages from the `textloom.stages` entry point; models loaded only
+  through the registry, pinned revisions, offline in production (FR-EXT-01, FR-EXT-09).
+- Stages: `linguistic` (spaCy), `mentions_lexical` (PhraseMatcher on LOWER/ORTH/LEMMA),
+  `mentions_gliner` (gliner_multi-v2.1), `mentions_ner` (rules baseline), `linking` (exact,
+  lemma, fuzzy, embeddings), `values` (numbers, units, dates), `relations` (rules +
+  GLiNER-relex, domain/range), `adjudicator` (optional LLM), `validation` (domain, range,
+  datatype, cardinality, disjointness, SHACL) (FR-EXT-02..08, FR-VAL-01..03).
+- Facts with located evidence; Turtle/JSON-LD with PROV-O and Web Annotation (FR-OUT-01).
+- Jobs with per-document leases, resumability, reuse of unchanged documents, cancel,
+  `only_failed`; `textloom worker` (FR-EXT-10, NFR-DEP-04).
+- Tools: `start_extraction_job`, `get_job`, `cancel_job`, `list_facts`, `get_evidence`,
+  `export_results`, `run_benchmark`, `compare_runs`; two-call confirm (FR-AGT-03); job
+  resources; `extract_from_corpus` prompt.
+- Guide: stages through `review`/`maintain`; signals G3, G4, G7 (facts), G9, G12, G13, G14 and
+  the run step; facts/coverage/benchmark deliverables.
+- Text2KGBench harness: fetch script, adapter, metrics, four systems, `textloom bench`
+  (FR-EVAL-01..03, FR-EVAL-06).
+- `textloom models download|list`.
+
 ### Added — M0 Foundation
 
 - Project scaffolding (uv, ruff, pyright strict, pytest, CI).

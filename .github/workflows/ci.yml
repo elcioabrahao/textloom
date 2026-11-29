@@ -17,12 +17,28 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --all-extras --locked
+      - name: Model cache (pinned revisions)
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/textloom/models
+          key: models-${{ hashFiles('src/textloom/models_registry.py') }}
+      - run: uv run textloom models download
+        env:
+          TEXTLOOM_MODEL_CACHE: ~/.cache/textloom/models
+          TEXTLOOM_CONFIG_FILE: /dev/null
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pyright
       - run: uv run pytest --cov=textloom --cov-report=term
-      - name: Docling parsing tests (no model downloads with the native pipeline)
+      - name: Model tests (Docling native pipeline, GLiNER, relex)
         run: uv run pytest -m models
+      - name: Benchmark regression subset (FR-EVAL-06; deterministic systems)
+        run: uv run textloom bench --subset ci --systems rules,hybrid --runs 1 --json bench.json
+        env:
+          TEXTLOOM_MODEL_CACHE: ~/.cache/textloom/models
+          TEXTLOOM_CONFIG_FILE: /dev/null
+      - name: Fail on an F1 drop above 2 points
+        run: uv run python benchmarks/check_regression.py bench.json docs/benchmarks/results/ci-baseline.json
       - name: Server starts without heavy dependencies (TC-12)
         run: |
           uv venv /tmp/server-only

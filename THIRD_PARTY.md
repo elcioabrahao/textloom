@@ -29,6 +29,19 @@ licences from the model card on Hugging Face. Re-verify when versions change.
 | --- | --- | --- |
 | docling, docling-core, docling-parse, docling-ibm-models | 2.154.0 / 2.108.0 / 7.28.0 / 4.0.5 | MIT |
 | torch (pulled by Docling) | 2.15.0 | BSD-3-Clause and bundled permissive licences |
+| spacy | 3.8.18 | MIT |
+| gliner | 0.2.30 | Apache-2.0 |
+| sentence-transformers | 6.3.0 | Apache-2.0 |
+| transformers, huggingface-hub (pulled by gliner / sentence-transformers) | 5.22.2 / 2.5.0 | Apache-2.0 |
+| pyshacl | 0.40.2 | Apache-2.0 |
+| rapidfuzz | 3.14.6 | MIT |
+
+## Libraries — optional extras
+
+| Package | Extra | Version | Licence |
+| --- | --- | --- | --- |
+| anthropic (Anthropic Python SDK) | `llm` | 2.14.0 | Apache-2.0 |
+| nltk (Porter stemmer for benchmark metrics) | `eval` | 3.10.4 | Apache-2.0 |
 
 ## Libraries — cloud extra `textloom[cloud]`
 
@@ -54,8 +67,16 @@ licences from the model card on Hugging Face. Re-verify when versions change.
 | --- | --- | --- | --- | --- |
 | docling-layout-heron | docling-project/docling-layout-heron @ 8f39ad3c… | Apache-2.0 | allowed; loaded only with `parsing.pdf_pipeline: standard` | PDF layout |
 | docling-tableformer | docling-project/docling-models @ 21993208… | Apache-2.0 AND CDLA-Permissive-2.0 | **opt-in** (CDLA-Permissive-2.0 is not in the default list) | PDF tables |
+| gliner-multi | urchade/gliner_multi-v2.1 @ 443d26d6… | Apache-2.0 | allowed | zero-shot mentions |
+| mdeberta-v3-base | microsoft/mdeberta-v3-base @ a0484667… | MIT | allowed | tokenizer/config of gliner-multi (transitive) |
+| gliner-relex-base | knowledgator/gliner-relex-base-v1.0 @ e6a88004… | Apache-2.0 | allowed (default relations) | relations |
+| gliner-relex-large | knowledgator/gliner-relex-large-v1.0 @ 4aedc922… | Apache-2.0 | allowed (option) | relations |
+| minilm-multilingual | sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2 @ e8f8c211… | Apache-2.0 | allowed | linking by embeddings |
+| spacy-en-sm | spaCy `en_core_web_sm` 3.8.0 (wheel) | MIT | allowed | linguistic (English) |
+| spacy-pt-sm | spaCy `pt_core_news_sm` 3.8.0 | CC-BY-SA-4.0 | **opt-in** (ADR 0011) | linguistic (Portuguese) |
 
-The default PDF pipeline (`native`) loads **no model** (ADR 0006).
+The default PDF pipeline (`native`) loads **no model** (ADR 0006). Licences were read from
+each model card's metadata on 2026-11-29 (ADR 0010).
 
 Never imported or shipped: Stanford CoreNLP (GPL); GLiREL weights (CC BY-NC-SA); GLiNER
 v0/v1 weights (CC BY-NC). See ADR 0003.
@@ -66,4 +87,4 @@ v0/v1 weights (CC BY-NC). See ADR 0003.
 | --- | --- | --- |
 | Cigars ontology 2.1.0 (Elcio Abrahão) | CC BY 4.0 | `tests/fixtures/ontology/cigars-2.1.0/` (copy) and `cigars-slice*.ttl` (subset) |
 | Fixture documents and gold file | CC BY 4.0 (written for this project) | `tests/fixtures/docs/`, `tests/fixtures/gold.json` |
-| Text2KGBench | CC BY 4.0 | downloaded by script at M1; not committed |
+| Text2KGBench (commit `50a3d255`) | code Apache-2.0; data CC BY 4.0, derived from TekGen (CC BY-SA 2.0) and WebNLG 3.0 (**CC BY-NC-SA 4.0**) | downloaded by `benchmarks/fetch_text2kgbench.py`; never committed (ADR 0012) |

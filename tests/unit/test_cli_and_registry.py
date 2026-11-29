@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 from typer.testing import CliRunner
@@ -38,8 +39,8 @@ def test_fr_agt_07_cli_error_has_hint(tmp_path) -> None:
 
 def test_fr_lic_01_registry_entries_are_complete() -> None:
     for e in REGISTRY:
-        assert e.revision
-        assert len(e.revision) == 40
+        # A Hub commit SHA, or the exact version of a pinned package (spaCy pipelines).
+        assert re.fullmatch(r"[0-9a-f]{40}|\d+\.\d+\.\d+", e.revision), e.key
         assert e.licence
         assert e.licence_source.startswith("https://")
         assert e.verified_on

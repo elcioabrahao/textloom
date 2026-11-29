@@ -30,6 +30,7 @@ async def load_and_compile(
     profile: Profile | None = None
     error: TextloomError | None = None
     shapes_ttl: str | None = None
+    context_json: str | None = None
     # A bad reference (unknown name, URI outside the buckets) is the caller's error: raise it.
     # Failures while reading or compiling are recorded, so the guide can report them (G1).
     loader = services.loader(source)
@@ -38,6 +39,8 @@ async def load_and_compile(
         profile = compile_profile(bundle, overrides)
         if bundle.shapes_bytes is not None:
             shapes_ttl = bundle.shapes_bytes.decode("utf-8", errors="replace")
+        if bundle.context_bytes is not None:
+            context_json = bundle.context_bytes.decode("utf-8", errors="replace")
     except TextloomError as exc:
         error = exc
     with services.db.session() as s:
@@ -53,6 +56,7 @@ async def load_and_compile(
             row.profile_json = profile.model_dump_json()
             row.quality_json = profile.quality.summary()
             row.shapes_ttl = shapes_ttl
+            row.context_json = context_json
         else:
             assert error is not None
             row.error = error.message
