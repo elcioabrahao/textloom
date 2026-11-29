@@ -1,0 +1,51 @@
+# Textloom operator configuration (TEXTLOOM_CONFIG_FILE). See docs/operator-guide.md.
+# ${VAR} is expanded from the environment for paths and URLs; never put secrets here.
+
+buckets:                       # FR-DOC-02: agents can only reference URIs inside these
+  - name: local-docs
+    uri: file:///data/docs/
+  - name: corp-contracts
+    uri: s3://corp-docs/contracts/
+    storage_options:           # fsspec option -> NAME of the env var holding the value
+      key: AWS_ACCESS_KEY_ID
+      secret: AWS_SECRET_ACCESS_KEY
+    storage_options_static:
+      endpoint_url: http://minio:9000
+
+ontology_sources:              # FR-ONT-01: referenced by name in create_workspace
+  - name: cigars-file
+    kind: file
+    uri: file:///config/ontologies/cigars/ontology.ttl
+    shapes_uri: file:///config/ontologies/cigars/shapes.ttl
+  - name: cigars-git
+    kind: git
+    repo: https://github.com/elcioabrahao/cigars-ontology.git
+    tag: v2.1.0                # the repository must publish release tags
+    path: ontology.ttl
+    shapes_path: shapes.ttl
+    tag_pattern: "v.*"         # FR-ONT-07: which tags count as releases
+  - name: cigars-lakeloom
+    kind: lakeloom
+    model: cigars
+
+lakeloom:
+  mcp_url: http://lakeloom:8000/mcp
+  token_url: http://keycloak:8080/realms/lake/protocol/openid-connect/token
+  # tools: {propose_add_concepts: propose_add_concepts, ...}   # map if Lakeloom renames them
+
+licences:                      # FR-LIC-02
+  allow: [Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, CC-BY-4.0]
+  opt_in: []                   # e.g. [CDLA-Permissive-2.0] to enable Docling TableFormer
+
+parsing:
+  pdf_pipeline: native         # native (no models) | standard (layout model)
+  timeout_seconds: 120
+  memory_limit_mb: 2048
+
+guide:                         # FR-GDE-09 thresholds
+  g11_min_issues: 1
+  g11_ambiguous_min: 1
+
+scope_groups:                  # NFR-SEC-02: IdP group -> Textloom scopes
+  curators: [textloom:read, textloom:review]
+  data-team: [textloom:read, textloom:run]

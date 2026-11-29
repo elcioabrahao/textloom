@@ -1,0 +1,38 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint-type-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --all-extras --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pyright
+      - run: uv run pytest --cov=textloom --cov-report=term
+      - name: Docling parsing tests (no model downloads with the native pipeline)
+        run: uv run pytest -m models
+      - name: Server starts without heavy dependencies (TC-12)
+        run: |
+          uv venv /tmp/server-only
+          VIRTUAL_ENV=/tmp/server-only uv pip install .
+          /tmp/server-only/bin/python -c "import sys, textloom.server.app; assert 'torch' not in sys.modules"
+
+  dependency-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv export --all-extras --format requirements-txt --no-hashes > requirements.txt
+      - run: uvx pip-audit -r requirements.txt

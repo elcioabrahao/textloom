@@ -1,0 +1,14 @@
+Textloom
+Copyright 2026 Elcio Abrahão and the Textloom contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Test fixtures under tests/fixtures/ontology contain the cigars ontology
+(https://github.com/elcioabrahao/cigars-ontology), licensed under CC BY 4.0,
+and a subset of it. See tests/fixtures/ontology/cigars-2.1.0/SOURCE.md.
+
+Textloom is an independent project. It is not affiliated with, endorsed by, or
+sponsored by Jessica Talisman, Technics Publications, Explosion, Stanford
+University, Hugging Face, IBM, Amazon Web Services or the authors of the
+benchmarks it uses. "The Ontology Pipeline" is a registered trademark of
+Jessica Talisman. All trademarks belong to their respective owners.
