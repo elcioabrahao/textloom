@@ -38,10 +38,14 @@ With `TEXTLOOM_ENV=production` models are never downloaded at run time: run
 | `TEXTLOOM_MAX_DOC_MB`, `TEXTLOOM_MAX_PAGES` | `100`, `2000` | Per-document limits |
 | `TEXTLOOM_GUIDE_MAX_STEPS` | `5` | Default `limit` of `get_next_steps` |
 | `TEXTLOOM_MODEL_CACHE` | `/models` | Hugging Face model cache (pinned revisions) |
-| `TEXTLOOM_ADJUDICATOR_PROVIDER` | unset | `anthropic` enables the adjudicator and LLM benchmark systems |
-| `TEXTLOOM_LLM_MODEL` | `claude-haiku-5-5` | Model for the LLM provider |
+| `TEXTLOOM_ADJUDICATOR_PROVIDER` | unset | `jev` (TypeSafe Jev) or `openrouter`: enables the optional adjudicator |
+| `TEXTLOOM_LLM_PROVIDER` | `openrouter` | Generative provider (OpenAI-compatible API) for the `llm-only` baseline |
+| `TEXTLOOM_LLM_MODEL` | `deepseek/deepseek-v4-flash` | Generative model |
+| `TEXTLOOM_LLM_BASE_URL` | `https://openrouter.ai/api/v1` | Any OpenAI-compatible endpoint (e.g. a local server) |
+| `TEXTLOOM_JEV_MODEL`, `TEXTLOOM_JEV_BASE_URL` | `~typesafe/jev-latest`, `https://openrouter.ai/api` | Jev through OpenRouter (or `jev-latest` at `https://api.typesafe.ai` with `TYPESAFE_API_KEY`) |
 | `TEXTLOOM_BENCHMARK_DATA` | `benchmarks/data` | Where benchmark data is downloaded |
-| `ANTHROPIC_API_KEY` | — | Credential read by the Anthropic SDK (never logged) |
+| `OPENROUTER_API_KEY` / `OPENROUTER_API_KEY_FILE` | — | Key for OpenRouter (never logged) |
+| `TYPESAFE_API_KEY` / `TYPESAFE_API_KEY_FILE` | — | Optional direct key for TypeSafe |
 
 Secrets come from the environment or `*_FILE`; they are never logged or returned.
 

@@ -40,7 +40,6 @@ licences from the model card on Hugging Face. Re-verify when versions change.
 
 | Package | Extra | Version | Licence |
 | --- | --- | --- | --- |
-| anthropic (Anthropic Python SDK) | `llm` | 2.14.0 | Apache-2.0 |
 | nltk (Porter stemmer for benchmark metrics) | `eval` | 3.10.4 | Apache-2.0 |
 
 ## Libraries — cloud extra `textloom[cloud]`
@@ -80,6 +79,15 @@ each model card's metadata on 2026-11-29 (ADR 0010).
 
 Never imported or shipped: Stanford CoreNLP (GPL); GLiREL weights (CC BY-NC-SA); GLiNER
 v0/v1 weights (CC BY-NC). See ADR 0003.
+
+## Hosted model services (optional, never in the default configuration)
+
+| Service | Model | Weights | Use |
+| --- | --- | --- | --- |
+| OpenRouter (OpenAI-compatible API) | `deepseek/deepseek-v4-flash` | open, MIT (`deepseek-ai/DeepSeek-V4-Flash`) | `llm-only` benchmark baseline; optional adjudicator |
+| TypeSafe (through OpenRouter or api.typesafe.ai) | Jev (`~typesafe/jev-latest`) | proprietary (hosted) | optional adjudicator |
+
+Calls are made only when an operator configures a provider and a key (ADR 0015).
 
 ## Data
 

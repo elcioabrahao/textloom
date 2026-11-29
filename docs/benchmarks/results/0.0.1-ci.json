@@ -1,0 +1,260 @@
+{
+  "dataset": "50a3d255371b8817cdff70fd88459ac82b339cfe",
+  "runs": {
+    "hybrid": [
+      {
+        "cpu_seconds_per_1000": 138.49,
+        "f1": 0.0935,
+        "llm_tokens": {
+          "input": 0,
+          "output": 0
+        },
+        "llm_usd_per_1000": null,
+        "model": null,
+        "oc": 1.0,
+        "oh": 0.0052,
+        "p": 0.106,
+        "p95_seconds": 0.2036,
+        "r": 0.0968,
+        "sentences": 203,
+        "served_by": {},
+        "sh": 0.0
+      }
+    ],
+    "hybrid+adjudicator": [
+      {
+        "cpu_seconds_per_1000": 443.99,
+        "f1": 0.0968,
+        "llm_tokens": {
+          "input": 136127,
+          "output": 14265
+        },
+        "llm_usd_per_1000": 0.0282,
+        "model": "~typesafe/jev-latest",
+        "oc": 1.0,
+        "oh": 0.0034,
+        "p": 0.117,
+        "p95_seconds": 1.2592,
+        "r": 0.0968,
+        "sentences": 203,
+        "served_by": {
+          "typesafe/jev-1.14-20261014": 311
+        },
+        "sh": 0.0
+      },
+      {
+        "cpu_seconds_per_1000": 451.53,
+        "f1": 0.0968,
+        "llm_tokens": {
+          "input": 136127,
+          "output": 14265
+        },
+        "llm_usd_per_1000": 0.0282,
+        "model": "~typesafe/jev-latest",
+        "oc": 1.0,
+        "oh": 0.0034,
+        "p": 0.117,
+        "p95_seconds": 1.3073,
+        "r": 0.0968,
+        "sentences": 203,
+        "served_by": {
+          "typesafe/jev-1.14-20261014": 311
+        },
+        "sh": 0.0
+      },
+      {
+        "cpu_seconds_per_1000": 462.05,
+        "f1": 0.0968,
+        "llm_tokens": {
+          "input": 136127,
+          "output": 14265
+        },
+        "llm_usd_per_1000": 0.0282,
+        "model": "~typesafe/jev-latest",
+        "oc": 1.0,
+        "oh": 0.0034,
+        "p": 0.117,
+        "p95_seconds": 1.3201,
+        "r": 0.0968,
+        "sentences": 203,
+        "served_by": {
+          "typesafe/jev-1.14-20261014": 311
+        },
+        "sh": 0.0
+      }
+    ],
+    "llm-only": [
+      {
+        "cpu_seconds_per_1000": 900.54,
+        "f1": 0.4304,
+        "llm_tokens": {
+          "input": 126002,
+          "output": 16386
+        },
+        "llm_usd_per_1000": 0.0574,
+        "model": "deepseek/deepseek-v4-flash",
+        "oc": 0.9984,
+        "oh": 0.197,
+        "p": 0.4715,
+        "p95_seconds": 1.5383,
+        "r": 0.415,
+        "sentences": 203,
+        "served_by": {
+          "DeepInfra": 13,
+          "Wafer": 190
+        },
+        "sh": 0.1913
+      },
+      {
+        "cpu_seconds_per_1000": 893.84,
+        "f1": 0.4276,
+        "llm_tokens": {
+          "input": 127163,
+          "output": 16312
+        },
+        "llm_usd_per_1000": 0.0429,
+        "model": "deepseek/deepseek-v4-flash",
+        "oc": 1.0,
+        "oh": 0.1912,
+        "p": 0.4682,
+        "p95_seconds": 1.7154,
+        "r": 0.4118,
+        "sentences": 203,
+        "served_by": {
+          "DeepInfra": 22,
+          "Wafer": 181
+        },
+        "sh": 0.1933
+      },
+      {
+        "cpu_seconds_per_1000": 815.86,
+        "f1": 0.4281,
+        "llm_tokens": {
+          "input": 125744,
+          "output": 16336
+        },
+        "llm_usd_per_1000": 0.0411,
+        "model": "deepseek/deepseek-v4-flash",
+        "oc": 0.9984,
+        "oh": 0.2035,
+        "p": 0.4664,
+        "p95_seconds": 1.4289,
+        "r": 0.4131,
+        "sentences": 203,
+        "served_by": {
+          "DeepInfra": 11,
+          "Wafer": 192
+        },
+        "sh": 0.2016
+      }
+    ],
+    "rules": [
+      {
+        "cpu_seconds_per_1000": 5.21,
+        "f1": 0.0467,
+        "llm_tokens": {
+          "input": 0,
+          "output": 0
+        },
+        "llm_usd_per_1000": null,
+        "model": null,
+        "oc": 1.0,
+        "oh": 0.0033,
+        "p": 0.0571,
+        "p95_seconds": 0.0081,
+        "r": 0.0443,
+        "sentences": 203,
+        "served_by": {},
+        "sh": 0.0025
+      }
+    ]
+  },
+  "subset": "ci",
+  "systems": {
+    "hybrid": {
+      "cpu_seconds_per_1000": 138.49,
+      "f1": 0.0935,
+      "f1_stdev": 0.0,
+      "llm_tokens": {
+        "input": 0,
+        "output": 0
+      },
+      "llm_usd_per_1000": null,
+      "model": null,
+      "oc": 1.0,
+      "oh": 0.0052,
+      "p": 0.106,
+      "p95_seconds": 0.2036,
+      "r": 0.0968,
+      "runs": 1,
+      "sentences": 203,
+      "served_by": {},
+      "sh": 0.0
+    },
+    "hybrid+adjudicator": {
+      "cpu_seconds_per_1000": 443.99,
+      "f1": 0.0968,
+      "f1_stdev": 0.0,
+      "llm_tokens": {
+        "input": 136127,
+        "output": 14265
+      },
+      "llm_usd_per_1000": 0.0282,
+      "model": "~typesafe/jev-latest",
+      "oc": 1.0,
+      "oh": 0.0034,
+      "p": 0.117,
+      "p95_seconds": 1.2592,
+      "r": 0.0968,
+      "runs": 3,
+      "sentences": 203,
+      "served_by": {
+        "typesafe/jev-1.14-20261014": 311
+      },
+      "sh": 0.0
+    },
+    "llm-only": {
+      "cpu_seconds_per_1000": 900.54,
+      "f1": 0.4287,
+      "f1_stdev": 0.0012,
+      "llm_tokens": {
+        "input": 126002,
+        "output": 16386
+      },
+      "llm_usd_per_1000": 0.0574,
+      "model": "deepseek/deepseek-v4-flash",
+      "oc": 0.9984,
+      "oh": 0.197,
+      "p": 0.4715,
+      "p95_seconds": 1.5383,
+      "r": 0.415,
+      "runs": 3,
+      "sentences": 203,
+      "served_by": {
+        "DeepInfra": 13,
+        "Wafer": 190
+      },
+      "sh": 0.1913
+    },
+    "rules": {
+      "cpu_seconds_per_1000": 5.21,
+      "f1": 0.0467,
+      "f1_stdev": 0.0,
+      "llm_tokens": {
+        "input": 0,
+        "output": 0
+      },
+      "llm_usd_per_1000": null,
+      "model": null,
+      "oc": 1.0,
+      "oh": 0.0033,
+      "p": 0.0571,
+      "p95_seconds": 0.0081,
+      "r": 0.0443,
+      "runs": 1,
+      "sentences": 203,
+      "served_by": {},
+      "sh": 0.0025
+    }
+  }
+}

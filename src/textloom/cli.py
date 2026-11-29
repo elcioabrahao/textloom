@@ -228,10 +228,12 @@ def bench(
         raise typer.BadParameter(f"unknown systems {unknown}; use {list(SYSTEMS)}")
     settings = Settings()
 
-    def provider_factory() -> object:
+    def provider_factory(system: str) -> object:
         from textloom.llm import get_provider
 
-        return get_provider(settings.adjudicator_provider or "anthropic")
+        if system == "llm-only":
+            return get_provider(settings.llm_provider)
+        return get_provider(settings.adjudicator_provider or settings.llm_provider)
 
     try:
         result = run_benchmark(

@@ -62,10 +62,10 @@ def register(server: MCPServer[Any], services: Services) -> None:
                 hint=f"benchmark text2kgbench; system one of {list(SYSTEMS)}; subset ci|full.",
             )
         llm = system in ("llm-only", "hybrid+adjudicator")
-        if llm and not services.settings.adjudicator_provider:
+        if system == "hybrid+adjudicator" and not services.settings.adjudicator_provider:
             raise ValidationError(
-                f"{system} needs an LLM provider, and none is configured",
-                hint="An operator sets TEXTLOOM_ADJUDICATOR_PROVIDER.",
+                f"{system} needs an adjudicator, and none is configured",
+                hint="An operator sets TEXTLOOM_ADJUDICATOR_PROVIDER (jev or openrouter).",
             )
         args = {"system": system, "subset": subset, "benchmark": benchmark}
         if confirm_token is None:

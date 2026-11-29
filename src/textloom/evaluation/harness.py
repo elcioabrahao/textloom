@@ -5,9 +5,11 @@ Systems (docs/benchmarks/README.md):
 - ``rules``: spaCy NER typed by label words, ontology labels, values and dependency-free cue
   rules, then validation. No learned extraction model beyond spaCy.
 - ``hybrid``: the ``balanced`` preset (GLiNER mentions, GLiNER-relex, linking, validation).
-- ``hybrid+adjudicator``: ``balanced+adjudicator``; the LLM only chooses among candidates.
-- ``llm-only``: the LLM extracts triples with the ontology and two training examples in the
-  prompt (Text2KGBench's baseline method), with structured output; no validation.
+- ``hybrid+adjudicator``: ``balanced+adjudicator``; the adjudicator (TypeSafe Jev or the
+  generative model) only chooses among candidates.
+- ``llm-only``: a generative model (OpenRouter, default DeepSeek V4 Flash) extracts triples
+  with the ontology and two training examples in the prompt (Text2KGBench's baseline method),
+  with a strict JSON schema; no validation.
 
 Every benchmark ontology goes through the normal profile compiler. Predicted triples are the
 non-rejected facts (class assertions excluded), written as surface subject, relation label,
@@ -36,12 +38,10 @@ from textloom.pipeline.runtime import ModelLoader, Pipeline
 from textloom.stages.parse_text import parse_text
 
 SYSTEMS = ("rules", "hybrid", "hybrid+adjudicator", "llm-only")
-# USD per million tokens, read from the Claude API reference on 2026-11-29.
-PRICES = {
-    "claude-haiku-5-5": (0.10, 0.50),
-    "claude-sonnet-5-5": (2.00, 10.00),
-    "claude-opus-5-5": (4.00, 20.00),
-}
+# USD per million tokens (input, output) when the API does not report the cost itself.
+# TypeSafe Jev: $0.042 per million input tokens, output free (docs.typesafe.ai/models,
+# read 2026-11-29). OpenRouter reports the cost of each call (usage.cost).
+PRICES = {"~typesafe/jev-latest": (0.042, 0.0), "jev-latest": (0.042, 0.0)}
 
 _RULES = {
     "stages": [
@@ -80,6 +80,8 @@ class SystemResult:
     seconds: list[float]
     input_tokens: int = 0
     output_tokens: int = 0
+    cost_usd: float = 0.0
+    served_by: dict[str, int] = field(default_factory=dict[str, int])
     model: str | None = None
     predictions: dict[str, list[Triple]] = field(default_factory=dict[str, list[Triple]])
 
@@ -88,8 +90,10 @@ class SystemResult:
         n = sum(o.sentences for o in self.per_ontology)
         lat = sorted(self.seconds)
         p95 = lat[min(len(lat) - 1, int(0.95 * len(lat)))] if lat else 0.0
-        usd = None
-        if self.model in PRICES:
+        usd: float | None = None
+        if self.cost_usd > 0:
+            usd = self.cost_usd
+        elif self.model in PRICES:
             pin, pout = PRICES[self.model]
             usd = (self.input_tokens * pin + self.output_tokens * pout) / 1e6
         return {
@@ -100,6 +104,7 @@ class SystemResult:
             "llm_tokens": {"input": self.input_tokens, "output": self.output_tokens},
             "llm_usd_per_1000": round(usd / max(n, 1) * 1000, 4) if usd is not None else None,
             "model": self.model,
+            "served_by": dict(self.served_by),
         }
 
 
@@ -180,9 +185,15 @@ def run_pipeline_system(
         if progress:
             progress(f"{system} {item.ontology.id}: f1={score.average()['f1']:.3f}")
     if provider is not None:
-        result.input_tokens = provider.usage.input_tokens
-        result.output_tokens = provider.usage.output_tokens
+        _copy_usage(result, provider)
     return result
+
+
+def _copy_usage(result: SystemResult, provider: Any) -> None:
+    result.input_tokens = provider.usage.input_tokens
+    result.output_tokens = provider.usage.output_tokens
+    result.cost_usd = provider.usage.cost_usd
+    result.served_by = dict(provider.usage.served_by)
 
 
 def llm_instructions(onto: Ontology) -> str:
@@ -222,8 +233,7 @@ def run_llm_only(
         result.per_ontology.append(score)
         if progress:
             progress(f"llm-only {item.ontology.id}: f1={score.average()['f1']:.3f}")
-    result.input_tokens = provider.usage.input_tokens
-    result.output_tokens = provider.usage.output_tokens
+    _copy_usage(result, provider)
     return result
 
 
@@ -253,7 +263,7 @@ def run_benchmark(
     runs: int,
     model_cache: Path,
     policy: LicencePolicy | None = None,
-    provider_factory: Callable[[], Any] | None = None,
+    provider_factory: Callable[[str], Any] | None = None,
     progress: Callable[[str], None] | None = None,
 ) -> BenchmarkRunResult:
     items = list(iter_items(root, subset))
@@ -264,7 +274,7 @@ def run_benchmark(
         deterministic = not needs_llm
         n = 1 if deterministic else runs
         for _ in range(n):
-            provider = provider_factory() if needs_llm and provider_factory else None
+            provider = provider_factory(system) if needs_llm and provider_factory else None
             if needs_llm and provider is None:
                 raise ValueError(f"system {system} needs an LLM provider")
             if system == "llm-only":
@@ -286,10 +296,15 @@ def report_markdown(res: BenchmarkRunResult, version: str, models: list[dict[str
         "non-commercial); TekGen from CC BY-SA 2.0. Data not redistributed (ADR 0012).",
         "- Metrics: re-implementation of Text2KGBench `run_eval.py` (ADR 0013). Averages per "
         "ontology, then the mean over ontologies.",
-        "- Hardware: CPU only.",
+        "- Hardware: CPU only (Apple silicon laptop). Seconds are wall-clock per sentence and "
+        "include network latency for the systems that call a hosted model. LLM cost is the "
+        "cost OpenRouter reports per call (`usage.cost`), or the provider's published price "
+        "(Jev: US$0.042 per million input tokens, output free).",
+        "- `llm-only` uses a strict JSON schema; the Jev adjudicator returns typed answers "
+        "(a Noul gate plus a Choice over the extractors' candidates).",
         "",
         "| System | P | R | F1 | F1 stdev (runs) | Conformance | Subj. halluc. | Obj. halluc. "
-        "| CPU s / 1000 sent. | p95 s / sent. | LLM $ / 1000 sent. |",
+        "| Seconds / 1000 sent. | p95 s / sent. | LLM $ / 1000 sent. |",
         "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for system in SYSTEMS:
@@ -302,14 +317,15 @@ def report_markdown(res: BenchmarkRunResult, version: str, models: list[dict[str
             f"{r['f1_stdev']:.3f} ({r['runs']}) | {r['oc']:.3f} | {r['sh']:.3f} | "
             f"{r['oh']:.3f} | {r['cpu_seconds_per_1000']} | {r['p95_seconds']} | {usd} |"
         )
-    llm = next((r["model"] for r in t.values() if r.get("model")), None)
+    llm = sorted(
+        f"{s}: `{r['model']}` (served by {', '.join(sorted(r.get('served_by') or {})) or 'n/a'})"
+        for s, r in t.items()
+        if r.get("model")
+    )
     lines += ["", "## Configuration", ""]
     lines += [f"- {s}: `{system_spec(s)['stages']}`" for s in t if s != "llm-only"]
-    if llm:
-        lines.append(
-            f"- LLM: `{llm}` (structured output, effort low); prices from the Claude "
-            "API reference on 2026-11-29."
-        )
+    for line in llm:
+        lines.append(f"- Model for {line}.")
     lines += ["", "## Models", ""]
     lines += [f"- {m['hub_id']} @ `{m['revision'][:12]}` — {m['licence']}" for m in models]
     return "\n".join(lines) + "\n"

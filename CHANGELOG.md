@@ -26,6 +26,9 @@ All notable changes to this project are documented here. The format follows
 - Text2KGBench harness: fetch script, adapter, metrics, four systems, `textloom bench`
   (FR-EVAL-01..03, FR-EVAL-06).
 - `textloom models download|list`.
+- Model providers: OpenRouter (OpenAI-compatible; DeepSeek V4 Flash for the `llm-only`
+  baseline) and TypeSafe Jev as adjudicator (ADR 0015).
+- First Text2KGBench results (CI subset, four systems) in `docs/benchmarks/results/`.
 
 ### Added — M0 Foundation
 

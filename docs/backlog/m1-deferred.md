@@ -6,18 +6,20 @@ Recorded 2026-11-29.
 
 | Gate | Status |
 | --- | --- |
-| Text2KGBench runs end to end with all four baselines | **Partial.** `rules` and `hybrid` ran on the CI subset (203 sentences). `llm-only` and `hybrid+adjudicator` are implemented and tested with a fake provider, but no Anthropic credential is available on this machine yet. |
-| Results committed to `docs/benchmarks/results/` | **Partial.** `ci-baseline.json` (rules, hybrid) is committed as the regression baseline; the Markdown report with all four systems waits for the LLM runs. |
+| Text2KGBench runs end to end with all four baselines | **Done.** CI subset (203 sentences): rules, hybrid, hybrid+adjudicator (TypeSafe Jev), llm-only (DeepSeek V4 Flash via OpenRouter), 3 runs for the LLM systems. |
+| Results committed to `docs/benchmarks/results/` | **Done.** `0.0.1-ci.md` / `.json` (all systems), `ci-baseline.json` (regression gate). |
 | Scripted agent runs a job by following the guide | **Done** (`test_nfr_tst_05_scripted_agent_runs_a_job_by_following_the_guide`). |
 
-## First numbers (CI subset, before tuning)
+## First numbers (CI subset, before tuning; full table in docs/benchmarks/results/0.0.1-ci.md)
 
 | System | P | R | F1 | Conformance | SH | OH | CPU s / 1000 sent. |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | rules | 0.057 | 0.044 | 0.047 | 1.000 | 0.003 | 0.003 | 5.6 |
-| hybrid | 0.106 | 0.097 | 0.093 | 1.000 | 0.000 | 0.005 | 142 |
+| hybrid | 0.106 | 0.097 | 0.093 | 1.000 | 0.000 | 0.005 | 138 |
+| hybrid+adjudicator (Jev) | 0.117 | 0.097 | 0.097 | 1.000 | 0.000 | 0.003 | 444 (incl. network) |
+| llm-only (DeepSeek V4 Flash) | 0.471 | 0.415 | 0.429 | 0.998 | 0.191 | 0.197 | 901 (incl. network) |
 
-The zero-shot pipeline is far below the published LLM numbers (about 0.65 F1 on LettrIA).
+The zero-shot pipeline is far below the LLM baseline on F1 (0.093 vs 0.429), but has no ontology violations and almost no hallucination.
 Main error sources seen in samples: wrong relation among same-typed candidates (director vs
 screenwriter), dates normalised differently in the gold ("01 January 2010"), and missed
 literal strings. These are the M3 targets for the v1 success criterion.
@@ -26,7 +28,6 @@ literal strings. These are the M3 targets for the v1 success criterion.
 
 | Item | Requirement | Pick up in |
 | --- | --- | --- |
-| Run `llm-only` and `hybrid+adjudicator` (3 runs each) and commit the full report | FR-EVAL-02, exit gate | M1 close, once a credential is available |
 | Preview with the full pipeline (as a short worker job; the server must not import torch) | §4.3 step 2, TC-12 | M2 |
 | Docker compose (MinIO, Keycloak, worker) and contract tests | NFR-DEP-03, NFR-TST-03 | M2 |
 | Per-class thresholds from overrides applied in mention stages | FR-ONT-05 | M2 |

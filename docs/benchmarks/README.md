@@ -57,3 +57,11 @@ F1 drop versus TXT. This tests parsing without a second gold standard.
 
 On Text2KGBench-LettrIA: hybrid F1 ≥ best llm-only F1 in the same harness, conformance
 > 99 %, hallucination below llm-only, cost per sentence ≥ 10× lower without the adjudicator.
+
+## Results
+
+- [`results/0.0.1-ci.md`](results/0.0.1-ci.md): M1, Text2KGBench CI subset (203 sentences),
+  all four systems. `llm-only` uses DeepSeek V4 Flash through OpenRouter. The adjudicator is
+  TypeSafe Jev (ADR 0015).
+- [`results/ci-baseline.json`](results/ci-baseline.json): F1 baseline of the deterministic
+  systems for the CI regression gate (fails on a drop above 2 points).

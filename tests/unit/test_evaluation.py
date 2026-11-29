@@ -132,7 +132,7 @@ def test_fr_eval_02_rules_system_runs_end_to_end(bench_root: Path) -> None:
 
 
 class FakeLLM:
-    model = "claude-haiku-5-5"
+    model = "deepseek/deepseek-v4-flash"
 
     def __init__(self) -> None:
         self.usage = Usage()
@@ -141,12 +141,12 @@ class FakeLLM:
     def extract(
         self, passage: str, instructions: str, examples: list[dict[str, Any]]
     ) -> list[Triple]:
-        self.usage.add(self.model, 1000, 50)
+        self.usage.add("FakeProvider", 1000, 50, 0.0002)
         self.seen.append({"passage": passage, "instructions": instructions})
         return [Triple(subject="Acme Institute of Technology", relation="country", object="Kenya")]
 
     def choose(self, passage: str, question: str, options: list[str]) -> int:
-        self.usage.add(self.model, 200, 5)
+        self.usage.add("FakeProvider", 200, 5, 0.00003)
         return 0
 
 
@@ -156,7 +156,8 @@ def test_fr_eval_02_llm_only_baseline_and_cost(bench_root: Path) -> None:
     res = run_llm_only(items, llm)
     s = res.summary()
     assert s["llm_tokens"] == {"input": 2000, "output": 100}
-    assert s["llm_usd_per_1000"] == pytest.approx((2000 * 0.10 + 100 * 0.50) / 1e6 / 2 * 1000)
+    assert s["llm_usd_per_1000"] == pytest.approx(0.0004 / 2 * 1000)  # cost reported by the API
+    assert s["served_by"] == {"FakeProvider": 2}
     # NFR-SEC-05: the document text is data, never in the instructions.
     assert all("Ignore previous" not in x["instructions"] for x in llm.seen)
 

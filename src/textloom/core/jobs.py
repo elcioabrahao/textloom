@@ -451,10 +451,13 @@ def run_next_benchmark(services: Services) -> bool:
     try:
         commit_dir = sorted(p for p in root.iterdir() if p.is_dir())[-1]
 
-        def provider() -> Any:
+        def provider(sys_name: str) -> Any:
             from textloom.llm import get_provider
 
-            return get_provider(services.settings.adjudicator_provider)
+            cfg = services.settings
+            if sys_name == "llm-only":
+                return get_provider(cfg.llm_provider)
+            return get_provider(cfg.adjudicator_provider or cfg.llm_provider)
 
         result = run_benchmark(
             commit_dir,

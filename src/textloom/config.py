@@ -188,7 +188,8 @@ class Settings(BaseSettings):
     cache_dir: Path = Path("/data/cache")
     max_doc_mb: int = 100
     max_pages: int = 2000
-    adjudicator_provider: str | None = None
+    adjudicator_provider: str | None = None  # jev | openrouter
+    llm_provider: str = "openrouter"  # generative provider for the llm-only baseline
     guide_max_steps: int = 5
     benchmark_data: Path = Path("benchmarks/data")
 

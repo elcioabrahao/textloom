@@ -39,10 +39,6 @@ nlp = [
     "pyshacl>=0.40.2,<0.41",
     "rapidfuzz>=3.14,<4",
 ]
-# Optional LLM provider for the adjudicator and the llm-only benchmark baseline.
-llm = [
-    "anthropic>=2.14,<3",
-]
 # Benchmark harness (Porter stemmer for Text2KGBench hallucination metrics).
 eval = [
     "nltk>=3.10,<4",
