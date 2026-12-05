@@ -53,3 +53,9 @@ benchmark runs go.
 3. **Baseline:** DeepSeek V4 Flash through OpenRouter, as in M1.
 4. **Publishing:** PyPI `textloom-kg`, GHCR images, GitHub Pages docs; each step confirmed
    with the owner when it happens.
+
+## Progress
+
+| # | Status |
+| --- | --- |
+| 1 | **Done (2026-12-05).** `evaluation/analysis.py`: per-relation P/R/F1 as the metric counts, totals by property kind, one error class per missed gold triple, confusion pairs, "where hybrid loses" ranked by triples lost; in the bench report and JSON (with predictions, for comparisons without new LLM runs). Error samples quote benchmark text and are opt-in (`--samples`). Results: `docs/benchmarks/results/2026-12-05-ci-relations.md`. Main finding: 81 % of hybrid's misses are pairs never proposed, so item 2 starts by instrumenting mention recall vs relation candidates. |

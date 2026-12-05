@@ -97,6 +97,9 @@ def test_fr_eval_03_report_ranks_relations_by_triples_lost() -> None:
         },
     )
     md = analysis_markdown({"hybrid": hybrid, "llm-only": llm}, focus="hybrid")
+    assert "Sample errors" not in md  # benchmark text stays out unless asked (ADR 0012)
+    with_samples = analysis_markdown({"hybrid": hybrid, "llm-only": llm}, samples=True)
+    assert "Up was directed by Pete Docter" in with_samples
     lost = md.split("## Where `hybrid` loses", 1)[1]
     # director and runtime are lost (1 each); writer is not; ties break by name.
     assert lost.index("| director |") < lost.index("| runtime |")

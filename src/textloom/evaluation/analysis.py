@@ -228,10 +228,12 @@ def _main_error(stat: RelationStats) -> str:
 
 
 def analysis_markdown(
-    analyses: Mapping[str, Analysis], focus: str = "hybrid", top: int = 20
+    analyses: Mapping[str, Analysis], focus: str = "hybrid", top: int = 20, samples: bool = False
 ) -> str:
     """The per-relation report: totals by property kind and error class for every system,
-    then where ``focus`` loses against the best other system, relation by relation."""
+    then where ``focus`` loses against the best other system, relation by relation.
+    ``samples`` adds error examples, which quote benchmark sentences: keep them out of
+    committed reports when the benchmark data may not be redistributed (ADR 0012)."""
     systems = list(analyses)
     lines = [
         "## Errors by relation type",
@@ -302,6 +304,8 @@ def analysis_markdown(
         "| --- | --- | --- |",
     ]
     lines += [f"| {g} | {p} | {n} |" for (g, p), n in conf] or ["| — | — | 0 |"]
+    if not samples:
+        return "\n".join(lines) + "\n"
     lines += ["", f"### Sample errors (`{focus}`, top relations above)", ""]
     for _lost, rel, _s, _b, _n in rows[: min(top, 10)]:
         for ex in analyses[focus].samples.get(rel, []):

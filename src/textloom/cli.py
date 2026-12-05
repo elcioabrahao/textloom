@@ -212,6 +212,10 @@ def bench(
     data: Annotated[Path, typer.Option(help="benchmark data root")] = Path("benchmarks/data"),
     out: Annotated[Path | None, typer.Option(help="write the Markdown report here")] = None,
     json_out: Annotated[Path | None, typer.Option("--json", help="write metrics as JSON")] = None,
+    samples: Annotated[
+        bool,
+        typer.Option(help="quote benchmark sentences in error samples (not for committed reports)"),
+    ] = False,
 ) -> None:
     """Run a benchmark through the normal pipeline (FR-EVAL-01..03, FR-EVAL-06)."""
     if benchmark != "text2kgbench":
@@ -264,7 +268,7 @@ def bench(
         else set()
     )
     models = [m for m in registry_report(settings.file_config.licences) if m["key"] in used]
-    md = report_markdown(result, __version__, models)
+    md = report_markdown(result, __version__, models, samples=samples)
     if out:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(md, encoding="utf-8")

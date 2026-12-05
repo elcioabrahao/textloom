@@ -312,7 +312,9 @@ def run_benchmark(
     )
 
 
-def report_markdown(res: BenchmarkRunResult, version: str, models: list[dict[str, Any]]) -> str:
+def report_markdown(
+    res: BenchmarkRunResult, version: str, models: list[dict[str, Any]], samples: bool = False
+) -> str:
     t = res.table()
     lines = [
         f"# Text2KGBench — subset `{res.subset}` — Textloom {version}",
@@ -356,5 +358,5 @@ def report_markdown(res: BenchmarkRunResult, version: str, models: list[dict[str
     lines += [f"- {m['hub_id']} @ `{m['revision'][:12]}` — {m['licence']}" for m in models]
     md = "\n".join(lines) + "\n"
     if res.analyses and res.focus:
-        md += "\n" + analysis_markdown(res.analyses, focus=res.focus)
+        md += "\n" + analysis_markdown(res.analyses, focus=res.focus, samples=samples)
     return md
