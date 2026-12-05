@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from textloom.config import LicencePolicy
+from textloom.evaluation.analysis import Analysis, analyse, analysis_markdown
 from textloom.evaluation.metrics import OntologyScore, Triple, global_average, score_sentence
 from textloom.evaluation.text2kgbench import Item, Ontology, base_iri, iter_items, to_turtle
 from textloom.ontology.compiler import compile_profile
@@ -244,6 +245,18 @@ class BenchmarkRunResult:
     subset: str
     dataset_commit: str
     runs: dict[str, list[dict[str, Any]]]
+    # First run of each system: relation analysis and the raw predictions (M3 item 1).
+    analyses: dict[str, Analysis] = field(default_factory=dict[str, Analysis])
+    predictions: dict[str, dict[str, list[Triple]]] = field(
+        default_factory=dict[str, dict[str, list[Triple]]]
+    )
+
+    @property
+    def focus(self) -> str | None:
+        """The system the loss report is about: ``hybrid`` when it ran, else the first."""
+        if "hybrid" in self.analyses:
+            return "hybrid"
+        return next(iter(self.analyses), None)
 
     def table(self) -> dict[str, dict[str, Any]]:
         out: dict[str, dict[str, Any]] = {}
@@ -271,6 +284,8 @@ def run_benchmark(
     items = list(iter_items(root, subset))
     loader = ModelLoader(policy or LicencePolicy(), model_cache)
     results: dict[str, list[dict[str, Any]]] = {}
+    analyses: dict[str, Analysis] = {}
+    predictions: dict[str, dict[str, list[Triple]]] = {}
     for system in systems:
         needs_llm = system in ("llm-only", "hybrid+adjudicator")
         deterministic = not needs_llm
@@ -284,8 +299,17 @@ def run_benchmark(
             else:
                 res = run_pipeline_system(system, items, loader, provider, progress)
             results.setdefault(system, []).append(res.summary())
+            if system not in analyses:
+                analyses[system] = analyse(items, res.predictions)
+                predictions[system] = res.predictions
     commit = root.name if root.name != "data" else root.parent.name
-    return BenchmarkRunResult(subset=subset, dataset_commit=commit, runs=results)
+    return BenchmarkRunResult(
+        subset=subset,
+        dataset_commit=commit,
+        runs=results,
+        analyses=analyses,
+        predictions=predictions,
+    )
 
 
 def report_markdown(res: BenchmarkRunResult, version: str, models: list[dict[str, Any]]) -> str:
@@ -330,4 +354,7 @@ def report_markdown(res: BenchmarkRunResult, version: str, models: list[dict[str
         lines.append(f"- Model for {line}.")
     lines += ["", "## Models", ""]
     lines += [f"- {m['hub_id']} @ `{m['revision'][:12]}` — {m['licence']}" for m in models]
-    return "\n".join(lines) + "\n"
+    md = "\n".join(lines) + "\n"
+    if res.analyses and res.focus:
+        md += "\n" + analysis_markdown(res.analyses, focus=res.focus)
+    return md

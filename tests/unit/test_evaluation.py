@@ -227,3 +227,25 @@ def load_ontology_from_dict(raw: dict[str, Any]) -> Any:
         concepts=raw["concepts"],
         relations=raw["relations"],
     )
+
+
+def test_fr_eval_03_benchmark_run_carries_relation_analysis(bench_root: Path) -> None:
+    from textloom.evaluation.harness import report_markdown, run_benchmark
+
+    res = run_benchmark(
+        bench_root,
+        subset="full",
+        systems=["rules", "llm-only"],
+        runs=1,
+        model_cache=Path.home() / ".cache/textloom/models",
+        provider_factory=lambda _s: FakeLLM(),
+    )
+    assert set(res.analyses) == {"rules", "llm-only"}
+    country = next(r for r in res.analyses["llm-only"].relations if r.relation == "country")
+    assert (country.gold, country.correct) == (2, 2)  # underscores vanish in the key
+    assert res.predictions["llm-only"]["ont_1_university_test_2"] == [
+        ("Acme Institute of Technology", "country", "Kenya")
+    ]
+    md = report_markdown(res, "0.0.0", [])
+    assert "## Errors by relation type" in md
+    assert "## Where `rules` loses" in md  # no hybrid in this run: the first system is the focus

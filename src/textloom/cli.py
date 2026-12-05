@@ -277,6 +277,8 @@ def bench(
                     "dataset": result.dataset_commit,
                     "systems": result.table(),
                     "runs": result.runs,
+                    "analysis": {k: a.as_dict() for k, a in result.analyses.items()},
+                    "predictions": result.predictions,
                 },
                 indent=2,
                 sort_keys=True,

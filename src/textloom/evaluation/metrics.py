@@ -33,12 +33,12 @@ from typing import Any
 Triple = tuple[str, str, str]
 
 
-def _norm_part(text: str) -> str:
+def norm_part(text: str) -> str:
     return re.sub(r"[\s_]+", "", text).lower()
 
 
 def triple_key(t: Triple) -> str:
-    return _norm_part(t[0]) + _norm_part(t[1]) + _norm_part(t[2])
+    return norm_part(t[0]) + norm_part(t[1]) + norm_part(t[2])
 
 
 @lru_cache(maxsize=1)
