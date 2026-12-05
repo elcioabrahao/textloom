@@ -150,3 +150,30 @@ def test_fr_ont_04_one_letter_labels_are_reported_not_matched() -> None:
     assert a_size.unmatchable_labels == ["A"]
     assert "a" not in {x.lower for x in a_size.patterns}
     assert p.quality.unmatchable_labels == {iri("A Size"): ["A"]}
+
+
+def test_fr_ont_05_class_thresholds_are_inherited_and_filter_mentions() -> None:
+    from textloom.documents import ParsedDocument
+    from textloom.pipeline.runtime import Context, class_thresholds
+
+    ov = Overrides(thresholds={"Vitolas": 0.95, "Robusto": 0.8})
+    p = compile_profile(_bundle(), ov)
+    eff = class_thresholds(p)
+    assert eff[iri("Robusto")] == 0.8  # its own override wins
+    assert eff[iri("Corona")] == 0.95  # inherited from Vitolas
+    assert iri("Wrapper") not in eff
+    doc = ParsedDocument(
+        uri="file:///x.txt",
+        sha256="0" * 64,
+        media_type="text/plain",
+        parser="text",
+        text="x",
+        units=[],
+        pages=1,
+        language="en",
+    )
+    ctx = Context(doc=doc, profile=p, thresholds={"mention": 0.5}, entity_namespace="urn:x/")
+    assert not ctx.keeps(iri("Corona"), 0.9)
+    assert ctx.keeps(iri("Robusto"), 0.9)
+    assert ctx.keeps(iri("Wrapper"), 0.1)  # no override: the stage's global threshold applies
+    assert ctx.class_threshold(iri("Wrapper")) == 0.5

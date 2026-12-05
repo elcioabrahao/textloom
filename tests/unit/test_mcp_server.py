@@ -43,6 +43,7 @@ EXPECTED_TOOLS = STATE_CHANGING | {
     "compare_runs",
     "list_candidates",
     "get_submissions",
+    "get_preview",
 }
 
 
@@ -350,3 +351,55 @@ async def test_fr_agt_03_job_and_export_need_confirmation(
         assert "TextQuoteSelector" in getattr(res.contents[0], "text", "")
         missing = await call(client, "export_results", {"workspace": "w", "destination": "nowhere"})
         assert missing["error"] == "not_found"
+
+
+async def test_tc_12_pipeline_preview_runs_on_a_worker_after_confirmation(
+    job_server: tuple[MCPServer[Any], Services], bucket: Path
+) -> None:
+    """§4.3 step 2 (ADR 0018): the full preset on a few documents, as a worker task; the
+    server stays light, nothing is saved as facts, and G10 counts only a finished preview."""
+    from sqlalchemy import func, select
+
+    from textloom.core import jobs
+    from textloom.state.models import FactRow
+
+    server, services = job_server
+    async with Client(server) as client:
+        await call(client, "register_corpus", {"name": "docs", "uris": [f"file://{bucket}/"]})
+        await call(
+            client,
+            "create_workspace",
+            {"name": "w", "corpus": "docs", "ontology_source": "cigars-slice", "preset": "precise"},
+        )
+        args = {"workspace": "w", "mode": "pipeline", "limit": 2}
+        first = await call(client, "preview_extraction", args)
+        assert first["confirmed"] is False
+        assert len(first["preview"]["documents"]) == 2
+        bad = await call(
+            client,
+            "preview_extraction",
+            {**args, "limit": 3, "confirm_token": first["confirm_token"]},
+        )
+        assert bad["_is_error"]  # token bound to the arguments
+        queued = await call(
+            client, "preview_extraction", {**args, "confirm_token": first["confirm_token"]}
+        )
+        assert queued["status"] == "queued"
+        assert "get_preview" in queued["next"]
+        pending = await call(client, "get_preview", {"workspace": "w"})
+        assert pending["status"] == "queued"
+        guide = await call(client, "get_next_steps", {"workspace": "w"})
+        assert any(st["signal"] == "G10" for st in guide["steps"])  # not done yet
+
+        assert jobs.run_worker(services) == 0  # no job items; the preview ran
+        done = await call(client, "get_preview", {"workspace": "w", "preview": queued["preview"]})
+        assert done["status"] == "done", done
+        assert done["current"] is True
+        assert done["summary"]["documents"] == 2
+        assert done["summary"]["facts"] >= 1
+        fact = done["result"]["documents"][0]["facts"][0]
+        assert set(fact["evidence"]) == {"untrusted_text", "note"}  # quoted (FR-AGT-05)
+        guide = await call(client, "get_next_steps", {"workspace": "w"})
+        assert not any(st["signal"] == "G10" for st in guide["steps"])
+    with services.db.session() as s:
+        assert s.scalar(select(func.count()).select_from(FactRow)) == 0

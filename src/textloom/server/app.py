@@ -1,7 +1,8 @@
 """MCP server assembly (TC-3, TC-4, NFR-SEC-01, NFR-OPS-01).
 
 ``build_server`` wires tools, prompts and resources onto an ``MCPServer`` (mcp 2.x; ADR 0008).
-``http_app`` adds OAuth resource-server auth and ``/healthz``/``/readyz`` for Streamable HTTP.
+``http_app`` adds OAuth resource-server auth and ``/healthz``, ``/readyz`` and ``/metrics``
+for Streamable HTTP.
 The server process never imports torch, transformers or Docling (TC-12).
 """
 
@@ -16,7 +17,7 @@ from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from textloom import __version__
+from textloom import __version__, metrics
 from textloom.core.services import Services
 from textloom.errors import ValidationError
 from textloom.server import (
@@ -90,8 +91,37 @@ def build_server(services: Services, *, http: bool = False) -> MCPServer[Any]:
             return JSONResponse({"status": "unavailable", "state_store": False}, status_code=503)
         return JSONResponse({"status": "ready", "state_store": True})
 
-    _ = (healthz, readyz)
+    @server.custom_route("/metrics", methods=["GET"])
+    async def metrics_route(_request: Request) -> Response:
+        try:
+            body = state_metrics(services)
+        except Exception:
+            return Response("state store unavailable\n", status_code=503)
+        return Response(body, media_type=metrics.CONTENT_TYPE)
+
+    _ = (healthz, readyz, metrics_route)
     return server
+
+
+def state_metrics(services: Services) -> str:
+    """Gauges for ``/metrics`` (NFR-OPS-01): jobs, job documents and previews by status.
+    Per-stage counters are on the worker (``textloom worker --metrics-port``)."""
+    from sqlalchemy import func, select
+
+    from textloom.state.models import Job, JobDocument, Preview
+
+    rows: dict[str, dict[tuple[str, str], int]] = {}
+    with services.db.session() as s:
+        for name, col, label in (
+            ("textloom_jobs", Job.status, "status"),
+            ("textloom_job_documents", JobDocument.state, "state"),
+            ("textloom_previews", Preview.status, "status"),
+        ):
+            rows[name] = {
+                (label, str(v)): int(n)
+                for v, n in s.execute(select(col, func.count()).group_by(col))
+            }
+    return metrics.gauges(rows, __version__)
 
 
 def http_app(services: Services, host: str = "127.0.0.1") -> Starlette:

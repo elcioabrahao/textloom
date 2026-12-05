@@ -16,10 +16,22 @@ uv run textloom models list           # models, licences, allowed or blocked
 
 uv run textloom db-upgrade
 uv run textloom serve                     # stdio (local assistant)
-uv run textloom serve --transport http    # Streamable HTTP at /mcp, /healthz, /readyz
-uv run textloom worker                    # runs extraction jobs and benchmark runs
+uv run textloom serve --transport http    # Streamable HTTP at /mcp, /healthz, /readyz, /metrics
+uv run textloom worker                    # pipeline previews, extraction jobs, benchmark runs
+uv run textloom worker --metrics-port 9464   # also serve per-stage Prometheus metrics
 uv run textloom bench --subset ci         # Text2KGBench (downloads the data on first use)
 ```
+
+Metrics (NFR-OPS-01): the server's `/metrics` has state gauges (`textloom_jobs`,
+`textloom_job_documents`, `textloom_previews` by status); each worker's `/metrics` has
+counters per stage (`textloom_stage_seconds_total`, `textloom_stage_documents_total`) and
+for documents, facts by status, rejections by rule, candidate occurrences, LLM tokens and
+previews. Scrape every worker.
+
+Language packs (FR-EXT-11, ADR 0017): English is built in. Other languages are Python
+packages registered under the `textloom.languages` entry point (example:
+`packs/textloom-lang-pt`). Documents in a language without a pack are processed in fallback
+mode and listed in the job report.
 
 With `TEXTLOOM_ENV=production` models are never downloaded at run time: run
 `textloom models download` when building the worker image (NFR-DEP-02).

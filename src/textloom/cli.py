@@ -62,8 +62,12 @@ def serve(
 def worker(
     once: Annotated[bool, typer.Option(help="process what is queued, then exit")] = False,
     poll: Annotated[float, typer.Option(help="seconds between polls when idle")] = 2.0,
+    metrics_port: Annotated[
+        int | None, typer.Option(help="serve Prometheus /metrics on this port (NFR-OPS-01)")
+    ] = None,
 ) -> None:
-    """Run an NLP worker: lease document items of extraction jobs, then benchmark runs."""
+    """Run an NLP worker: pipeline previews, document items of extraction jobs, then
+    benchmark runs."""
     import time
 
     from textloom.core.jobs import run_worker, worker_id
@@ -75,6 +79,11 @@ def worker(
         _fail(exc)
         return
     owner = worker_id()
+    if metrics_port is not None:
+        from textloom import metrics
+
+        metrics.serve(metrics_port)
+        typer.echo(f"metrics on :{metrics_port}/metrics", err=True)
     typer.echo(f"worker {owner} started", err=True)
     while True:
         done = run_worker(services, owner=owner)

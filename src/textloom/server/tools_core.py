@@ -7,13 +7,14 @@ quoted and marked as untrusted data (FR-AGT-05).
 from __future__ import annotations
 
 from dataclasses import asdict
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from mcp.server.mcpserver import MCPServer
 from mcp_types import CallToolResult, ToolAnnotations
 
 from textloom import __version__
-from textloom.core import corpora, preview, workspaces
+from textloom.core import confirm, corpora, preview, workspaces
+from textloom.core import preview as preview_core
 from textloom.core.profiles import load_and_compile
 from textloom.core.services import Services
 from textloom.models_registry import registry_report
@@ -40,6 +41,46 @@ LOCAL_WRITE_IDEMPOTENT = ToolAnnotations(
 READS_SOURCES = ToolAnnotations(
     read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=True
 )
+
+
+def _preview_result(res: dict[str, Any], hint: str | None) -> CallToolResult:
+    """Markdown + structured content for get_preview; document text quoted (FR-AGT-05)."""
+    sm: dict[str, Any] = res["summary"] or {}
+    status = str(res["status"])
+    head = f"Preview **{res['preview']}** ({res['mode']}): {status}"
+    if not res["current"]:
+        head += " — the ontology or settings changed since; preview again"
+    lines = [head + "."]
+    if status == "failed":
+        lines.append(f"Error: {res['error']}")
+    elif status in ("queued", "running"):
+        lines.append("A worker has not finished it yet; ask again in a moment.")
+    elif res["mode"] == "pipeline":
+        lines.append(
+            f"{sm.get('documents', 0)} document(s): {sm.get('facts', 0)} facts "
+            f"{sm.get('facts_by_status', {})}, {sm.get('candidates', 0)} candidate "
+            f"occurrences, {sm.get('mentions', 0)} mentions."
+        )
+        if sm.get("fallback_documents"):
+            lines.append(
+                f"No language pack (fallback mode): {len(sm['fallback_documents'])} document(s)."
+            )
+    else:
+        lines.append(f"{sm.get('mentions', 0)} mentions of {sm.get('concepts_found', 0)} terms.")
+    result = res.get("result")
+    if isinstance(result, dict):
+        docs = cast(list[dict[str, Any]], cast(dict[str, Any], result).get("documents", []))
+        for d in docs:
+            for f in d.get("facts", []):
+                for k in ("subject", "object", "evidence"):
+                    f[k] = quote_untrusted(str(f[k]))
+            for c in d.get("top_candidates", []):
+                c["label"] = quote_untrusted(str(c["label"]))
+        shown = [(d["uri"], f) for d in docs for f in d.get("facts", []) if f["status"] == "valid"]
+        for uri, f in shown[:3]:
+            lines.append(f"\n{uri.rsplit('/', 1)[-1]}, page {f['page']}: {f['predicate']}")
+            lines.append(md_quote(f["evidence"]["untrusted_text"]))
+    return ok("\n".join(lines), res, hint)
 
 
 def _quality_md(q: dict[str, Any] | None) -> str:
@@ -328,10 +369,14 @@ def register(server: MCPServer[Any], services: Services) -> None:
         title="Preview on a few documents",
         description=(
             "Read up to `limit` documents of a workspace (or the given `uris`, or a `passage` "
-            "of text) and show which ontology terms are found, with page and position. "
-            "Results are not saved; only the fact that a preview ran is recorded, for the "
-            "guide. In this version the preview uses the ontology's labels and synonyms."
-            + _UNTRUSTED_NOTE
+            "of text) and show what would be found, with page and position. "
+            "`mode: lexical` (default) answers at once with the ontology's labels and "
+            "synonyms. `mode: pipeline` runs the workspace's full preset (models, relations, "
+            "validation, candidates) on those documents as a short worker task: two calls, "
+            "the first returns what will run and a confirm_token; show it to the user and, "
+            "if they agree, call again with the token, then read the result with "
+            "get_preview. Results are not saved as facts; only the preview record is kept, "
+            "for the guide." + _UNTRUSTED_NOTE
         ),
         annotations=LOCAL_WRITE_IDEMPOTENT,
     )
@@ -341,7 +386,11 @@ def register(server: MCPServer[Any], services: Services) -> None:
         limit: int = 3,
         uris: list[str] | None = None,
         passage: str | None = None,
+        mode: Literal["lexical", "pipeline"] = "lexical",
+        confirm_token: str | None = None,
     ) -> CallToolResult:
+        if mode == "pipeline":
+            return _pipeline_preview(workspace, limit, uris, passage, confirm_token)
         principal = require_scope("textloom:read")
         res = await preview.preview_extraction(
             services,
@@ -373,6 +422,72 @@ def register(server: MCPServer[Any], services: Services) -> None:
             lines.append(f"\n{uri.rsplit('/', 1)[-1]}, page {m['page']}:")
             lines.append(md_quote(m["context"]["untrusted_text"]))
         return ok("\n".join(lines), res, hint_after(services, workspace))
+
+    def _pipeline_preview(
+        workspace: str,
+        limit: int,
+        uris: list[str] | None,
+        passage: str | None,
+        confirm_token: str | None,
+    ) -> CallToolResult:
+        principal = require_scope("textloom:run")
+        plan = preview.plan_pipeline_preview(
+            services, workspace, limit=limit, uris=uris, passage=passage
+        )
+        args = {
+            "workspace": plan["workspace_id"],
+            "limit": limit,
+            "uris": sorted(uris or []),
+            "passage": passage is not None,
+        }
+        fingerprint = preview.preview_fingerprint(plan)
+        what = (
+            "a passage of text" if passage is not None else f"{len(plan['documents'])} document(s)"
+        )
+        if confirm_token is None:
+            token = confirm.issue("preview_extraction", args, fingerprint)
+            md = (
+                f"Pipeline preview: preset **{plan['preset']}** on {what}; models: "
+                f"{', '.join(plan['models']) or 'none'}; LLM: {plan['llm']}. A worker runs "
+                "it; nothing is saved as facts. Ask the user, then call again with "
+                "confirm_token."
+            )
+            data = {
+                "preview": {
+                    "preset": plan["preset"],
+                    "documents": [d["uri"] for d in plan["documents"]],
+                    "passage": passage is not None,
+                    "models": plan["models"],
+                    "llm": plan["llm"],
+                },
+                "confirm_token": token,
+                "confirmed": False,
+            }
+            return ok(md, data)
+        confirm.verify(confirm_token, "preview_extraction", args, fingerprint)
+        pid = preview.queue_pipeline_preview(services, plan, principal.id)
+        md = (
+            f"Queued pipeline preview **{pid}** on {what}. A worker runs it shortly "
+            "(`textloom worker`)."
+        )
+        hint = f"next: call get_preview with workspace={plan['workspace']!r} and preview={pid}"
+        return ok(md, {"preview": pid, "status": "queued", "confirmed": True}, hint)
+
+    @server.tool(
+        name="get_preview",
+        title="Preview result",
+        description=(
+            "Status and result of a preview (the latest of the workspace if `preview` is not "
+            "given): for pipeline previews, facts by status with their evidence, candidate "
+            "terms, language mode and CPU time per document. Read-only." + _UNTRUSTED_NOTE
+        ),
+        annotations=READ,
+    )
+    @typed_errors
+    async def get_preview(workspace: str, preview: int | None = None) -> CallToolResult:
+        require_scope("textloom:read")
+        res = preview_core.get_preview(services, workspace, preview)
+        return _preview_result(res, hint_after(services, workspace))
 
     _ = (
         get_server_info,

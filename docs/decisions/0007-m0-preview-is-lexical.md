@@ -1,6 +1,6 @@
 # 0007. M0 preview: parse + profile label matching
 
-- Status: accepted
+- Status: accepted; amended by [0018](0018-pipeline-preview-on-the-worker.md)
 - Date: 2026-11-29
 - Requirements: FR-GDE-05 (G10), FR-AGT-05, §4.3 step 2
 

@@ -111,7 +111,12 @@ class Workspace(Base):
 
 
 class Preview(Base):
-    """A preview run (results not persisted; only the record, so the guide sees it, G10)."""
+    """A preview run (G10, ADR 0007, ADR 0018).
+
+    ``lexical`` previews run in the server and store only the summary. ``pipeline`` previews
+    are queued for a worker, which runs the workspace's preset on a few documents and keeps
+    the bounded result here; no facts or candidates are created.
+    """
 
     __tablename__ = "previews"
 
@@ -121,6 +126,15 @@ class Preview(Base):
     pipeline_hash: Mapped[str] = mapped_column(String(64))
     summary: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    mode: Mapped[str] = mapped_column(String(20), default="lexical", server_default="lexical")
+    # queued -> running -> done | failed (lexical previews are created "done")
+    status: Mapped[str] = mapped_column(
+        String(20), default="done", server_default="done", index=True
+    )
+    request: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class AuditEntry(Base):

@@ -14,7 +14,7 @@ from typing import Any, ClassVar
 
 from textloom.ontology.profile import Profile
 from textloom.pipeline.model import Mention, mention_id, trim_span
-from textloom.pipeline.runtime import Context, ModelLoader
+from textloom.pipeline.runtime import Context, ModelLoader, class_thresholds
 
 
 def gliner_labels(profile: Profile, all_max: int = 60) -> dict[str, list[str]]:
@@ -67,6 +67,9 @@ class GlinerMentionsStage:
         model = load_gliner(self.loader, "gliner-multi")
         per_pass = int(self.options.get("gliner_labels_per_pass", 25))
         threshold = ctx.threshold("mention", 0.5)
+        # Query at the lowest per-class threshold, then filter per class (FR-ONT-05).
+        overrides = class_thresholds(ctx.profile)
+        threshold = min([threshold, *overrides.values()])
         use_desc = bool(self.options.get("gliner_descriptions", False))
         definitions = {c.pref_label: c.definition for c in ctx.profile.body.concepts}
         names = list(labels)
@@ -95,6 +98,8 @@ class GlinerMentionsStage:
                 continue
             sent = ctx.sentence_of(start)
             for iri in labels.get(label, [])[:1]:
+                if not ctx.keeps(iri, score):
+                    continue
                 ctx.mentions.append(
                     Mention(
                         id=mention_id(ctx.doc.sha256, start, end, "gliner"),

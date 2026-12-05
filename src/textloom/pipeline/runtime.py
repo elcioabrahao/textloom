@@ -62,11 +62,41 @@ class Context:
     def threshold(self, name: str, default: float) -> float:
         return float(self.thresholds.get(name, default))
 
+    def class_threshold(self, iri: str | None, default: float = 0.5) -> float:
+        """Minimum mention score for a class (FR-ONT-05): the class's own override, else the
+        strictest override among its ancestors, else the global ``mention`` threshold."""
+        own = class_thresholds(self.profile).get(iri or "")
+        return own if own is not None else self.threshold("mention", default)
+
+    def keeps(self, iri: str | None, score: float) -> bool:
+        """False only when the class has an override above ``score``; the global threshold
+        stays where each stage already applies it."""
+        own = class_thresholds(self.profile).get(iri or "")
+        return own is None or score >= own
+
     def sentence_of(self, offset: int) -> Sentence | None:
         for s in self.sentences:
             if s.start <= offset < s.end:
                 return s
         return self.sentences[-1] if self.sentences and offset >= self.sentences[-1].end else None
+
+
+_CLASS_THRESHOLDS: dict[str, dict[str, float]] = {}
+
+
+def class_thresholds(profile: Profile) -> dict[str, float]:
+    """Effective per-class thresholds of a profile, with inheritance (cached by hash)."""
+    key = profile.profile_hash
+    if key not in _CLASS_THRESHOLDS:
+        own = {c.iri: c.threshold for c in profile.body.concepts if c.threshold is not None}
+        out: dict[str, float] = {}
+        for c in profile.body.concepts:
+            if c.iri in own:
+                out[c.iri] = own[c.iri]
+            elif inherited := [own[a] for a in c.ancestors if a in own]:
+                out[c.iri] = max(inherited)
+        _CLASS_THRESHOLDS[key] = out
+    return _CLASS_THRESHOLDS[key]
 
 
 class Stage(Protocol):

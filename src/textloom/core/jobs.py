@@ -23,6 +23,7 @@ from typing import Any, cast
 from sqlalchemy import and_, delete, or_, select, update
 from sqlalchemy.orm import Session
 
+from textloom import metrics
 from textloom.candidates.aggregate import CorpusStats, aggregate
 from textloom.candidates.model import Candidate, Occurrence
 from textloom.core.profiles import profile_from_row
@@ -41,6 +42,7 @@ from textloom.state.models import (
     FactRow,
     Job,
     JobDocument,
+    Workspace,
     utcnow,
 )
 from textloom.state.models import Profile as ProfileRow
@@ -125,8 +127,7 @@ def plan_job(
             )
             if prev is not None and d.sha256:
                 reusable[d.id] = prev
-        thresholds = dict(preset.thresholds)
-        thresholds.update(ws.overrides.get("ontology", {}).get("global_thresholds", {}))
+        spec = pipeline_spec(services, ws)
         to_process = [(d.id, d.uri, d.sha256, d.media_type) for d in docs]
         seconds = sum(
             _SECONDS.get(m, 2.0) + (d.size / 4000) * 0.2
@@ -148,11 +149,21 @@ def plan_job(
             pipeline_hash=ws.pipeline_hash,
             preset=ws.preset,
             snapshot_hash=corpus.snapshot_hash,
-            pipeline={"stages": preset.stages, "thresholds": thresholds, "options": preset.options},
+            pipeline=spec,
             to_process=to_process,
             reusable=reusable,
             estimate=estimate,
         )
+
+
+def pipeline_spec(services: Services, ws: Workspace) -> dict[str, Any]:
+    """Stages, thresholds and options of the workspace's preset (jobs and previews)."""
+    preset = get_preset(
+        ws.preset, adjudicator_configured=bool(services.settings.adjudicator_provider)
+    )
+    thresholds = dict(preset.thresholds)
+    thresholds.update(ws.overrides.get("ontology", {}).get("global_thresholds", {}))
+    return {"stages": preset.stages, "thresholds": thresholds, "options": preset.options}
 
 
 def _stage_models(stage: str, options: dict[str, Any] | None = None) -> list[str]:
@@ -368,6 +379,7 @@ def process(services: Services, item_id: int, cache: PipelineCache) -> None:
         _fail(services, item_id, doc_id, "crash", msg, retry=attempts < MAX_ATTEMPTS)
         return
     statuses = Counter(f.status for f in ctx.facts)
+    metrics.record_document(ctx)
     with services.db.session() as s:
         jd = s.get(JobDocument, item_id)
         assert jd is not None
@@ -430,6 +442,7 @@ def process(services: Services, item_id: int, cache: PipelineCache) -> None:
 def _fail(
     services: Services, item_id: int, doc_id: int, code: str, message: str, retry: bool
 ) -> None:
+    metrics.WORKER.inc("textloom_documents_total", outcome="retry" if retry else "failed")
     with services.db.session() as s:
         jd = s.get(JobDocument, item_id)
         assert jd is not None
@@ -457,7 +470,11 @@ def run_worker(
     owner = owner or worker_id()
     cache = PipelineCache(services)
     done = 0
+    from textloom.core.preview import run_next_preview
+
     while max_items is None or done < max_items:
+        if run_next_preview(services, cache):
+            continue  # previews are short and interactive: they go before job items
         item = claim(services, owner)
         if item is None:
             break

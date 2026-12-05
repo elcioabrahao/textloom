@@ -149,7 +149,9 @@ def gather_workspace(services: Services, ref: str) -> WorkspaceState:
         corpus = s.get(Corpus, ws.corpus_id)
         row = s.get(ProfileRow, ws.active_profile_id) if ws.active_profile_id else None
         preview = s.scalar(
-            select(Preview).where(Preview.workspace_id == ws.id).order_by(Preview.id.desc())
+            select(Preview)
+            .where(Preview.workspace_id == ws.id, Preview.status == "done")
+            .order_by(Preview.id.desc())
         )
         active = s.scalar(
             select(Job)

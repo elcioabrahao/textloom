@@ -98,8 +98,11 @@ class LexicalMentionsStage:
                 k = (span.start, span.end)
                 # An exact match beats a lemma match on the same span ("Vitolas" is the
                 # label of Vitolas, even though its lemma is "vitola").
-                concepts = sorted(exact_owners[k] or owners[k])
                 lemma_only = kinds[k] == {"M"}
+                score = 0.9 if lemma_only else 1.0
+                concepts = [c for c in sorted(exact_owners[k] or owners[k]) if ctx.keeps(c, score)]
+                if not concepts:
+                    continue  # every candidate class asks for a higher score (FR-ONT-05)
                 start, end = unit.start + span.start_char, unit.start + span.end_char
                 sent = ctx.sentence_of(start)
                 extractor = "lexical_lemma" if lemma_only else "lexical"
@@ -112,7 +115,7 @@ class LexicalMentionsStage:
                         sentence=sent.index if sent else 0,
                         page=unit.page,
                         extractor=extractor,
-                        score=0.9 if lemma_only else 1.0,
+                        score=score,
                         concepts=concepts,
                         disagreement=len(concepts) > 1,
                     )

@@ -28,7 +28,7 @@ How to work:
 4. **Ask the user before calling any tool that changes something** (create_workspace,
    update_workspace, load_ontology, register_corpus, refresh_corpus, preview_extraction and
    every job, export or submission). Read-only tools (get_next_steps, get_server_info,
-   get_workspace, list_workspaces, list_documents) can be called freely.
+   get_workspace, list_workspaces, list_documents, get_preview) can be called freely.
 5. After each change, read the `next` line in the result and offer it as the next step.
    Steps marked not actionable are for someone else (an operator or a Lakeloom reviewer):
    say who should act instead of calling anything.
@@ -46,7 +46,10 @@ Work in this loop, using plain language:
    show what would be found, ask, then call `preview_extraction`. Show the most frequent terms
    and two or three quoted passages. If results look thin or noisy, offer the guide's
    suggestions (local synonyms, words to ignore, the 'recall' or 'precise' settings through
-   `update_workspace`) and preview again after a change.
+   `update_workspace`) and preview again after a change. To see real facts and candidate
+   terms before a full run, offer `preview_extraction` with `mode: pipeline`: it runs the
+   whole pipeline on those few documents on a worker. Show its first answer (models, LLM),
+   ask, call again with the `confirm_token`, then read the result with `get_preview`.
 3. **Run.** When the user is happy, call `start_extraction_job` **without** a confirm_token.
    Show the preview (documents to read, documents reused, models, time, whether an LLM is
    used). Only if the user agrees, call it again with the `confirm_token` it returned.

@@ -1,31 +1,36 @@
-"""Preview extraction (M0 scope, ADR 0007).
+"""Preview extraction (§4.3 step 2, G10; ADR 0007, ADR 0018).
 
-M0 has no NLP stages yet, so the preview parses up to N documents (or a passage) and finds the
-profile's lexical patterns in the text. Results are returned, not persisted; only a preview
-record is stored so the guide knows calibration happened (signal G10). M1 replaces the matcher
-with the configured pipeline.
+Two modes:
+
+- ``lexical`` (default, immediate): the server parses up to N documents (or a passage) and
+  finds the profile's lexical patterns. Results are returned, not persisted; only a preview
+  record is stored so the guide knows calibration happened.
+- ``pipeline``: the workspace's preset runs on up to N documents as a short worker task, so
+  the server never imports torch (TC-12). The bounded result is kept on the preview record
+  and read with ``get_preview``; no facts or candidates are written.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from textloom.core.profiles import profile_from_row
 from textloom.core.services import Services
 from textloom.core.workspaces import get_workspace_row
 from textloom.documents import ParsedDocument
-from textloom.errors import NotFoundError, TextloomError, ValidationError
+from textloom.errors import ConflictError, NotFoundError, TextloomError, ValidationError
 from textloom.ontology.profile import Profile
 from textloom.stages.parse import parse_bytes
 from textloom.stages.parse_text import parse_text
 from textloom.state.db import audit
-from textloom.state.models import Document, Preview
+from textloom.state.models import Document, Preview, Workspace, utcnow
 from textloom.state.models import Profile as ProfileRow
 
 
@@ -230,3 +235,265 @@ def _mark(
         row.state, row.error = state, error
         if doc is not None:
             row.language, row.pages = doc.language, doc.pages
+
+
+# ----------------------------------------------------------------- pipeline previews
+
+MAX_FACTS_PER_DOC = 50
+MAX_CANDIDATES_PER_DOC = 30
+MAX_QUEUED_PER_WORKSPACE = 3
+
+
+def plan_pipeline_preview(
+    services: Services,
+    workspace: str,
+    *,
+    limit: int = 3,
+    uris: list[str] | None = None,
+    passage: str | None = None,
+) -> dict[str, Any]:
+    """What a pipeline preview would do (first call of the two-call confirm)."""
+    from textloom.core.jobs import _stage_models, pipeline_spec  # pyright: ignore[reportPrivateUsage]
+
+    limit = max(1, min(limit, 10))
+    with services.db.session() as s:
+        ws = get_workspace_row(s, workspace)
+        row = s.get(ProfileRow, ws.active_profile_id) if ws.active_profile_id else None
+        if row is None or row.status != "ok" or row.profile_hash is None:
+            raise ValidationError(
+                "the workspace has no compiled ontology profile",
+                hint="Fix the ontology source first: call load_ontology for this workspace.",
+            )
+        queued = s.scalar(
+            select(func.count())
+            .select_from(Preview)
+            .where(Preview.workspace_id == ws.id, Preview.status.in_(("queued", "running")))
+        )
+        if (queued or 0) >= MAX_QUEUED_PER_WORKSPACE:
+            raise ConflictError(
+                f"{queued} pipeline previews are already waiting for a worker",
+                hint="Wait for them (get_preview) or check that a worker is running.",
+            )
+        docs: list[dict[str, Any]] = []
+        if passage is None:
+            q = select(Document).where(
+                Document.corpus_id == ws.corpus_id, Document.state.in_(("registered", "parsed"))
+            )
+            if uris:
+                q = q.where(Document.uri.in_(uris))
+            docs = [
+                {"id": d.id, "uri": d.uri, "media_type": d.media_type, "sha256": d.sha256}
+                for d in s.scalars(q.order_by(Document.uri).limit(limit))
+            ]
+            if not docs:
+                raise NotFoundError(
+                    "no registered document matches",
+                    hint="Call list_documents to see the registered URIs.",
+                )
+        spec = pipeline_spec(services, ws)
+        return {
+            "workspace_id": ws.id,
+            "workspace": ws.name,
+            "profile_id": row.id,
+            "profile_hash": row.profile_hash,
+            "pipeline_hash": ws.pipeline_hash,
+            "preset": ws.preset,
+            "documents": docs,
+            "passage": passage,
+            "spec": spec,
+            "models": sorted(
+                {m for st in spec["stages"] for m in _stage_models(st, spec.get("options"))}
+            ),
+            "llm": "low-confidence items only" if "adjudicator" in spec["stages"] else "none",
+        }
+
+
+def preview_fingerprint(plan: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "profile_hash": plan["profile_hash"],
+        "pipeline_hash": plan["pipeline_hash"],
+        "documents": [d["sha256"] or d["uri"] for d in plan["documents"]],
+        "passage": hashlib.sha256((plan["passage"] or "").encode()).hexdigest(),
+    }
+
+
+def queue_pipeline_preview(services: Services, plan: dict[str, Any], principal: str) -> int:
+    with services.db.session() as s:
+        row = Preview(
+            workspace_id=plan["workspace_id"],
+            profile_hash=plan["profile_hash"],
+            pipeline_hash=plan["pipeline_hash"],
+            mode="pipeline",
+            status="queued",
+            request={k: plan[k] for k in ("profile_id", "documents", "passage", "spec", "preset")},
+            summary={},
+        )
+        s.add(row)
+        s.flush()
+        audit(s, principal, "preview_extraction", plan["workspace_id"], mode="pipeline")
+        return row.id
+
+
+def run_next_preview(services: Services, cache: Any) -> bool:
+    """Worker side: run one queued pipeline preview. Returns False when none is queued."""
+    from sqlalchemy import update
+
+    from textloom.core.jobs import entity_namespace
+
+    with services.db.session() as s:
+        row = s.scalar(
+            select(Preview).where(Preview.status == "queued").order_by(Preview.id).limit(1)
+        )
+        if row is None:
+            return False
+        res = s.execute(
+            update(Preview)
+            .where(Preview.id == row.id, Preview.status == "queued")
+            .values(status="running", updated_at=utcnow())
+        )
+        if getattr(res, "rowcount", 0) != 1:
+            return True
+        preview_id, ws_id, req = row.id, row.workspace_id, dict(row.request)
+        prow = s.get(ProfileRow, req["profile_id"])
+        profile = profile_from_row(prow) if prow is not None else None
+        shapes = prow.shapes_ttl if prow is not None else None
+    if profile is None:
+        _finish(services, preview_id, "failed", None, {}, "the profile is no longer available")
+        return True
+    try:
+        spec_hash = hashlib.sha256(json.dumps(req["spec"], sort_keys=True).encode()).hexdigest()
+        pipe = cache.get(f"preview:{spec_hash}", req["spec"])
+        docs: list[dict[str, Any]] = []
+        failures: list[dict[str, Any]] = []
+        if req.get("passage") is not None:
+            data = str(req["passage"]).encode("utf-8")
+            parsed = [
+                parse_text(
+                    data,
+                    uri="passage:",
+                    sha256=hashlib.sha256(data).hexdigest(),
+                    media_type="text/plain",
+                )
+            ]
+        else:
+            parsed: list[ParsedDocument] = []
+            for d in req["documents"]:
+                try:
+                    data = services.storage.read_bytes(d["uri"])
+                    parsed.append(
+                        parse_bytes(
+                            data,
+                            uri=d["uri"],
+                            sha256=d["sha256"] or hashlib.sha256(data).hexdigest(),
+                            media_type=d["media_type"],
+                            parsing=services.settings.file_config.parsing,
+                            limits=services.parse_limits,
+                            licences=services.settings.file_config.licences,
+                        )
+                    )
+                except TextloomError as exc:
+                    failures.append({"uri": d["uri"], **exc.to_dict()})
+        for doc in parsed:
+            ctx = pipe.run(doc, profile, entity_namespace(ws_id), shapes)
+            docs.append(_pipeline_doc_result(doc, ctx))
+    except TextloomError as exc:
+        _finish(services, preview_id, "failed", None, {}, exc.message)
+        return True
+    except Exception as exc:  # a crashing stage fails the preview, not the worker
+        _finish(services, preview_id, "failed", None, {}, f"{type(exc).__name__}: {exc}"[:1000])
+        return True
+    by_status: Counter[str] = Counter()
+    for d in docs:
+        by_status.update(d["facts_by_status"])
+    summary = {
+        "documents": len(docs),
+        "failed": len(failures),
+        "mentions": sum(d["mentions"] for d in docs),
+        "facts": sum(by_status.values()),
+        "facts_by_status": dict(by_status),
+        "candidates": sum(d["candidates"] for d in docs),
+        "fallback_documents": [d["uri"] for d in docs if d["language_mode"] == "fallback"],
+    }
+    _finish(services, preview_id, "done", {"documents": docs, "failures": failures}, summary)
+    return True
+
+
+def _finish(
+    services: Services,
+    preview_id: int,
+    status: str,
+    result: dict[str, Any] | None,
+    summary: dict[str, Any],
+    error: str | None = None,
+) -> None:
+    from textloom import metrics
+
+    metrics.WORKER.inc("textloom_previews_total", status=status)
+    with services.db.session() as s:
+        row = s.get(Preview, preview_id)
+        if row is None:
+            return
+        row.status, row.result, row.summary, row.error = status, result, summary, error
+        row.updated_at = utcnow()
+
+
+def _pipeline_doc_result(doc: ParsedDocument, ctx: Any) -> dict[str, Any]:
+    facts = sorted(ctx.facts, key=lambda f: (-f.confidence, f.id))
+    occ = sorted(ctx.candidates, key=lambda o: (-o.score, o.kind, o.label))
+    return {
+        "uri": doc.uri,
+        "language": doc.language,
+        "language_mode": ctx.stats.get("language_mode", "pack"),
+        "sentences": len(ctx.sentences),
+        "mentions": len(ctx.mentions),
+        "facts_by_status": dict(Counter(f.status for f in ctx.facts)),
+        "facts": [
+            {
+                "subject": f.subject_label,
+                "predicate": f.predicate,
+                "object": f.object_label,
+                "status": f.status,
+                "confidence": f.confidence,
+                "violated_rule": f.violated_rule,
+                "page": f.evidence[0].page,
+                "evidence": f.evidence[0].exact,
+            }
+            for f in facts[:MAX_FACTS_PER_DOC]
+        ],
+        "candidates": len(ctx.candidates),
+        "top_candidates": [
+            {"kind": o.kind, "label": o.label, "score": o.score}
+            for o in occ[:MAX_CANDIDATES_PER_DOC]
+        ],
+        "notes": list(ctx.notes),
+        "cpu_seconds": round(sum(ctx.timings.values()), 3),
+    }
+
+
+def get_preview(services: Services, workspace: str, preview_id: int | None) -> dict[str, Any]:
+    """A preview record (the latest of the workspace when ``preview_id`` is None)."""
+    with services.db.session() as s:
+        ws: Workspace = get_workspace_row(s, workspace)
+        q = select(Preview).where(Preview.workspace_id == ws.id)
+        if preview_id is not None:
+            q = q.where(Preview.id == preview_id)
+        row = s.scalar(q.order_by(Preview.id.desc()).limit(1))
+        if row is None:
+            raise NotFoundError(
+                "no preview found for this workspace",
+                hint="Run preview_extraction first.",
+            )
+        active = s.get(ProfileRow, ws.active_profile_id) if ws.active_profile_id else None
+        active_hash = active.profile_hash if active is not None else None
+        return {
+            "preview": row.id,
+            "mode": row.mode,
+            "status": row.status,
+            "profile_hash": row.profile_hash,
+            "pipeline_hash": row.pipeline_hash,
+            "current": (row.profile_hash, row.pipeline_hash) == (active_hash, ws.pipeline_hash),
+            "summary": row.summary,
+            "result": row.result,
+            "error": row.error,
+            "created_at": row.created_at.isoformat(),
+        }

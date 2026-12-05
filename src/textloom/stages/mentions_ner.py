@@ -16,6 +16,8 @@ from textloom.languages import ENGLISH, get_pack
 from textloom.pipeline.model import Mention, mention_id, trim_span
 from textloom.pipeline.runtime import Context, ModelLoader
 
+_SCORE = 0.6
+
 
 def type_for(
     label: str,
@@ -66,7 +68,7 @@ class NerMentionsStage:
                 continue
             for ent in sdoc.ents:
                 iri = type_for(ent.label_, classes, weight, pack.ner_class_words)
-                if iri is None:
+                if iri is None or not ctx.keeps(iri, _SCORE):
                     continue
                 start, end = trim_span(
                     ctx.doc.text, unit.start + ent.start_char, unit.start + ent.end_char
@@ -81,7 +83,7 @@ class NerMentionsStage:
                         sentence=sent.index if sent else 0,
                         page=unit.page,
                         extractor="rules",
-                        score=0.6,
+                        score=_SCORE,
                         entity_class=iri,
                     )
                 )
