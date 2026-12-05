@@ -21,7 +21,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from textloom.languages import articles_pattern
 
-Extractor = Literal["lexical", "lexical_lemma", "gliner", "relex", "rules", "values", "llm"]
+Extractor = Literal[
+    "lexical", "lexical_lemma", "gliner", "relex", "rules", "values", "llm", "proper_name"
+]
 LinkMethod = Literal["exact", "lemma", "fuzzy", "embedding", "type"]
 FactKind = Literal["class_assertion", "object_property", "datatype_property"]
 FactStatus = Literal["valid", "needs_review", "rejected"]
@@ -150,7 +152,10 @@ def trim_span(text: str, start: int, end: int) -> tuple[int, int]:
     """Drop a leading article and surrounding whitespace/punctuation from an entity span."""
     segment = text[start:end]
     m = articles_pattern().match(segment)
-    if m and len(segment) > m.end():
+    before = text[:start].rstrip()
+    # A capitalised article inside a sentence belongs to a title ("... The Flame of Love").
+    in_title = segment[:1].isupper() and bool(before) and before[-1] not in ".!?:;\n"
+    if m and len(segment) > m.end() and not in_title:
         start += m.end()
     while start < end and text[start] in " \t\n\"'(":
         start += 1

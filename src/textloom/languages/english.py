@@ -116,5 +116,6 @@ ENGLISH = EnglishPack(
             "main whole entire little own almost such some any each few"
         ).split()
     ),
+    pronouns=frozenset("it he she they him her them".split()),
     candidate_patterns=True,
 )

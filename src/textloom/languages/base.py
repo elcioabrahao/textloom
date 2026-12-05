@@ -70,6 +70,9 @@ class LanguagePack:
     ner_class_words: Mapping[str, tuple[str, ...]] = field(default_factory=_empty_ner)
     #: Modifiers that make a noun chunk too generic to be a term ("other", "popular").
     generic_modifiers: frozenset[str] = frozenset()
+    #: Personal pronouns that can stand for a named entity ("it", "he"); reference
+    #: resolution of relation arguments uses them (ADR 0023). Empty: no pronoun resolution.
+    pronouns: frozenset[str] = frozenset()
     #: The pack supports the pattern-based candidate generators (synonym, Hearst, noun
     #: chunks, definitional passages). Packs without them still get unlinked mentions,
     #: new surface forms and co-occurrence.

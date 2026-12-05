@@ -21,9 +21,11 @@ import re
 from collections import defaultdict
 from typing import Any, ClassVar
 
+from textloom.languages import get_pack
 from textloom.pipeline.model import Mention, ValueMention, mention_id, trim_span
 from textloom.pipeline.runtime import Context, ModelLoader, RelationCandidate, domain_range_mode
 from textloom.stages.mentions_gliner import gliner_labels, load_gliner
+from textloom.stages.references import proper_name_span, resolve_references
 from textloom.stages.values import convert
 
 _LITERAL_LABELS = {"number": "number", "date": "date", "year": "year", "text": "text"}
@@ -70,6 +72,68 @@ class RelationsStage:
             self._rules(ctx, ancestors)
         if "relex" in extractors and (ctx.profile.body.relations or ctx.profile.body.values):
             self._relex(ctx, ancestors)
+        if self.options.get("resolve_references", True):
+            self._resolve_references(ctx, ancestors)
+
+    def _proper_names(self, ctx: Context, classes: set[str]) -> None:
+        """A class word preceded by proper nouns ("Abilene Regional Airport") becomes a named
+        mention of that class, unless an entity mention already covers it (ADR 0023)."""
+        units = {u.index: u for u in ctx.doc.units}
+        tokens: dict[int, list[tuple[str, str, int]]] = defaultdict(list)
+        for sent in ctx.sentences:
+            sdoc = ctx.spacy_docs.get(sent.unit)
+            if sdoc is None:
+                continue
+            base = units[sent.unit].start
+            for tok in sdoc:
+                pos = base + tok.idx
+                if sent.start <= pos < sent.end:
+                    tokens[sent.index].append((tok.text, tok.pos_, pos))
+        entities = [m for m in ctx.mentions if m.is_entity]
+        for m in list(ctx.mentions):
+            if m.iri not in classes or any(e.start <= m.start and m.end <= e.end for e in entities):
+                continue
+            span = proper_name_span(tokens.get(m.sentence, []), m.start, m.end)
+            if span is None:
+                continue
+            start, end = trim_span(ctx.doc.text, *span)
+            if start >= m.start:
+                continue
+            name = Mention(
+                id=mention_id(ctx.doc.sha256, start, end, "proper_name"),
+                start=start,
+                end=end,
+                text=ctx.doc.text[start:end],
+                sentence=m.sentence,
+                page=m.page,
+                extractor="proper_name",
+                score=m.score,
+                entity_class=m.iri,
+            )
+            ctx.mentions.append(name)
+            entities.append(name)
+
+    def _resolve_references(self, ctx: Context, ancestors: dict[str, list[str]]) -> None:
+        """Weak subjects and objects ("College", "It") -> the named mention (ADR 0023)."""
+        pack = get_pack(ctx.language)
+        class_words: dict[str, str] = {}
+        for c in ctx.profile.body.concepts:
+            words = [c.pref_label or "", *c.labels.get("en", []), *c.labels.get("", [])]
+            for w in words:
+                if w.strip():
+                    class_words.setdefault(w.strip().lower(), c.iri)
+        self._proper_names(ctx, set(class_words.values()))
+        domains = {r.iri: r.domain_expanded for r in ctx.profile.body.relations}
+        domains.update({v.iri: v.domain_expanded for v in ctx.profile.body.values})
+        ctx.relations = resolve_references(
+            ctx.mentions,
+            ctx.relations,
+            class_words=class_words,
+            pronouns=pack.pronouns,
+            articles=pack.articles,
+            ancestors=ancestors,
+            domains=domains,
+        )
 
     # ---------------------------------------------------------------- domain / range
 
