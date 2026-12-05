@@ -43,6 +43,8 @@ def load_gliner(loader: ModelLoader, key: str) -> Any:
         model = GLiNER.from_pretrained(  # pyright: ignore[reportUnknownMemberType]
             entry.hub_id, revision=entry.revision, cache_dir=cache
         )
+        if loader.device != "cpu":
+            model = model.to(loader.device)
         model.eval()
         return model
 

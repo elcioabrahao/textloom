@@ -319,7 +319,10 @@ class PipelineCache:
 
         cfg = services.settings
         self.loader = ModelLoader(
-            cfg.file_config.licences, cfg.model_cache, offline=cfg.env == "production"
+            cfg.file_config.licences,
+            cfg.model_cache,
+            offline=cfg.env == "production",
+            device=cfg.device,
         )
         self._pipelines: dict[str, Any] = {}
 

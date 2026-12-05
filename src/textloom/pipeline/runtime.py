@@ -122,14 +122,40 @@ class Stage(Protocol):
     def run(self, ctx: Context) -> None: ...
 
 
+def resolve_device(setting: str) -> str:
+    """``cpu`` and ``cuda`` as given; ``auto`` is ``cuda`` when torch sees a GPU, else ``cpu``.
+    Torch is imported only for ``auto`` (the server never calls this, TC-12)."""
+    if setting not in ("cpu", "cuda", "auto"):
+        raise ValidationError(
+            f"unknown device {setting!r}",
+            hint="Set TEXTLOOM_DEVICE to cpu, cuda or auto.",
+        )
+    if setting != "auto":
+        return setting
+    import torch
+
+    return "cuda" if torch.cuda.is_available() else "cpu"
+
+
 class ModelLoader:
     """Loads registered models once per process, with pinned revisions (NFR-DEP-02)."""
 
-    def __init__(self, policy: LicencePolicy, cache_dir: Path, offline: bool = False) -> None:
+    def __init__(
+        self, policy: LicencePolicy, cache_dir: Path, offline: bool = False, device: str = "cpu"
+    ) -> None:
         self.policy = policy
         self.cache_dir = cache_dir
         self.offline = offline
+        self.device_setting = device
+        self._device: str | None = None
         self._cache: dict[str, Any] = {}
+
+    @property
+    def device(self) -> str:
+        """The torch device models load on: ``cpu`` unless configured (``cuda``/``auto``)."""
+        if self._device is None:
+            self._device = resolve_device(self.device_setting)
+        return self._device
 
     def entry(self, key: str) -> ModelEntry:
         return require_model(key, self.policy)

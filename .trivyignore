@@ -1,0 +1,2 @@
+# Accepted vulnerabilities in the images (NFR-SEC-09; ADR 0026). One ID per line, each with
+# the reason and the date it was reviewed. Empty: every fixed CRITICAL/HIGH fails CI.

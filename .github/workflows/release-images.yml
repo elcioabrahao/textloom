@@ -1,0 +1,84 @@
+name: release-images
+
+# NFR-DEP-01, NFR-SEC-09 (ADR 0026): push the images to GHCR with an SBOM and provenance
+# attached, then scan what was pushed. Runs only for a version tag (created by the owner at
+# release, M3 item 10) or by hand.
+#   ghcr.io/<owner>/textloom:<version>              server, amd64 + arm64
+#   ghcr.io/<owner>/textloom-worker:<version>-cpu   and :cpu, amd64 + arm64
+#   ghcr.io/<owner>/textloom-worker:<version>-gpu   and :gpu, amd64 (CUDA 13)
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: server
+            image: textloom
+            suffix: ""
+            platforms: linux/amd64,linux/arm64
+          - target: worker
+            image: textloom-worker
+            suffix: cpu
+            platforms: linux/amd64,linux/arm64
+          - target: worker-gpu
+            image: textloom-worker
+            suffix: gpu
+            platforms: linux/amd64
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk space (CUDA wheels are large)
+        if: matrix.target != 'server'
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
+          flavor: |
+            latest=false
+            suffix=${{ matrix.suffix && format('-{0}', matrix.suffix) || '' }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=raw,value=${{ matrix.suffix }},enable=${{ matrix.suffix != '' && startsWith(github.ref, 'refs/tags/v') }},suffix=
+            type=raw,value=latest,enable=${{ matrix.suffix == '' && startsWith(github.ref, 'refs/tags/v') }}
+            type=sha
+      - id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/Dockerfile
+          target: ${{ matrix.target }}
+          platforms: ${{ matrix.platforms }}
+          push: true
+          sbom: true
+          provenance: mode=max
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: SOURCE_URL=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha,scope=release-${{ matrix.target }}
+          cache-to: type=gha,mode=max,scope=release-${{ matrix.target }}
+      - name: Scan the pushed image
+        run: |
+          image="$(echo "ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}" | tr '[:upper:]' '[:lower:]')"
+          docker run --rm -v "$PWD/.trivyignore:/.trivyignore:ro" \
+            -e TRIVY_USERNAME=${{ github.actor }} -e TRIVY_PASSWORD=${{ secrets.GITHUB_TOKEN }} \
+            aquasec/trivy:0.77.0 image --scanners vuln --severity CRITICAL,HIGH \
+            --ignore-unfixed --exit-code 1 --ignorefile /.trivyignore \
+            "$image@${{ steps.build.outputs.digest }}"

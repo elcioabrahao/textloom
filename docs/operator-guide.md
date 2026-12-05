@@ -34,7 +34,31 @@ packages registered under the `textloom.languages` entry point (example:
 mode and listed in the job report.
 
 With `TEXTLOOM_ENV=production` models are never downloaded at run time: run
-`textloom models download` when building the worker image (NFR-DEP-02).
+`textloom models download` into the model cache volume first, or bake it into a derived
+image (NFR-DEP-02).
+
+## Images
+
+Built from `deploy/Dockerfile` (ADR 0026); all run as uid 10001 and carry an SBOM when built
+by the release workflow.
+
+| Image | Target | Platforms | Notes |
+| --- | --- | --- | --- |
+| `textloom` | `server` | amd64, arm64 | No NLP dependencies (TC-12); runs migrations, then `serve` on 8080 |
+| `textloom-worker:cpu` | `worker` | amd64, arm64 | CPU PyTorch (ADR 0020) |
+| `textloom-worker:gpu` | `worker-gpu` | amd64 | CUDA 13 PyTorch; needs an NVIDIA driver R580+ and the NVIDIA container toolkit; `TEXTLOOM_DEVICE=auto` |
+
+```bash
+docker build -f deploy/Dockerfile --target server -t textloom .
+docker buildx build -f deploy/Dockerfile --target worker --platform linux/amd64,linux/arm64 \
+    -t textloom-worker:cpu .
+docker buildx build -f deploy/Dockerfile --target worker-gpu --platform linux/amd64 \
+    -t textloom-worker:gpu .
+docker run --gpus all -v models:/models textloom-worker:gpu   # plus the usual settings
+```
+
+Models are not in the images: mount a volume at `/models` and fill it with
+`textloom models download`.
 
 ## Development stack
 
@@ -73,6 +97,7 @@ All credentials in it are development values. For Lakeloom, see
 | `TEXTLOOM_MAX_DOC_MB`, `TEXTLOOM_MAX_PAGES` | `100`, `2000` | Per-document limits |
 | `TEXTLOOM_GUIDE_MAX_STEPS` | `5` | Default `limit` of `get_next_steps` |
 | `TEXTLOOM_MODEL_CACHE` | `/models` | Hugging Face model cache (pinned revisions) |
+| `TEXTLOOM_DEVICE` | `cpu` | Torch device for GLiNER and the embedding model: `cpu`, `cuda`, or `auto` (CUDA when available; the GPU image's default) |
 | `TEXTLOOM_ADJUDICATOR_PROVIDER` | unset | `jev` (TypeSafe Jev) or `openrouter`: enables the optional adjudicator |
 | `TEXTLOOM_LLM_PROVIDER` | `openrouter` | Generative provider (OpenAI-compatible API) for the `llm-only` baseline |
 | `TEXTLOOM_LLM_MODEL` | `deepseek/deepseek-v4-flash` | Generative model |

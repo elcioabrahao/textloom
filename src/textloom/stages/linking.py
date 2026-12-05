@@ -165,7 +165,7 @@ class LinkingStage:
             from sentence_transformers import SentenceTransformer
 
             return SentenceTransformer(
-                entry.hub_id, revision=entry.revision, cache_folder=cache, device="cpu"
+                entry.hub_id, revision=entry.revision, cache_folder=cache, device=self.loader.device
             )
 
         model = self.loader.get("minilm-multilingual", factory)

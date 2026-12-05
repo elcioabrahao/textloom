@@ -190,6 +190,9 @@ class Settings(BaseSettings):
     store_text: bool = False
     model_cache: Path = Path("/models")
     cache_dir: Path = Path("/data/cache")
+    # Torch device for GLiNER and the embedding model (NFR-DEP-01): "cpu", "cuda" or "auto"
+    # (CUDA when available). The GPU worker image sets "auto".
+    device: Literal["cpu", "cuda", "auto"] = "cpu"
     max_doc_mb: int = 100
     max_pages: int = 2000
     adjudicator_provider: str | None = None  # jev | openrouter

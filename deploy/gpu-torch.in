@@ -1,0 +1,4 @@
+# CUDA builds of PyTorch for the GPU worker image (NFR-DEP-01; ADR 0026). Same versions as
+# uv.lock, from PyPI, whose Linux x86_64 wheels bundle the CUDA 13 runtime.
+torch==2.15.0
+torchvision==0.29.2
