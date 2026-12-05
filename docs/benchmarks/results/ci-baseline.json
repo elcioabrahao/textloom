@@ -3,8 +3,9 @@
   "runs": {
     "hybrid": [
       {
-        "cpu_seconds_per_1000": 141.99,
-        "f1": 0.0935,
+        "cpu_seconds_per_1000": 146.13,
+        "domain_range_violations": 0.0,
+        "f1": 0.1107,
         "llm_tokens": {
           "input": 0,
           "output": 0
@@ -12,18 +13,20 @@
         "llm_usd_per_1000": null,
         "model": null,
         "oc": 1.0,
-        "oh": 0.0052,
-        "p": 0.106,
-        "p95_seconds": 0.2077,
-        "r": 0.0968,
+        "oh": 0.0149,
+        "p": 0.1306,
+        "p95_seconds": 0.2186,
+        "r": 0.1093,
         "sentences": 203,
+        "served_by": {},
         "sh": 0.0
       }
     ],
     "rules": [
       {
-        "cpu_seconds_per_1000": 5.59,
-        "f1": 0.0467,
+        "cpu_seconds_per_1000": 7.19,
+        "domain_range_violations": 0.0,
+        "f1": 0.06,
         "llm_tokens": {
           "input": 0,
           "output": 0
@@ -31,20 +34,22 @@
         "llm_usd_per_1000": null,
         "model": null,
         "oc": 1.0,
-        "oh": 0.0033,
-        "p": 0.0571,
-        "p95_seconds": 0.0091,
-        "r": 0.0443,
+        "oh": 0.011,
+        "p": 0.0805,
+        "p95_seconds": 0.0133,
+        "r": 0.0542,
         "sentences": 203,
-        "sh": 0.0025
+        "served_by": {},
+        "sh": 0.0049
       }
     ]
   },
   "subset": "ci",
   "systems": {
     "hybrid": {
-      "cpu_seconds_per_1000": 141.99,
-      "f1": 0.0935,
+      "cpu_seconds_per_1000": 146.13,
+      "domain_range_violations": 0.0,
+      "f1": 0.1107,
       "f1_stdev": 0.0,
       "llm_tokens": {
         "input": 0,
@@ -53,17 +58,19 @@
       "llm_usd_per_1000": null,
       "model": null,
       "oc": 1.0,
-      "oh": 0.0052,
-      "p": 0.106,
-      "p95_seconds": 0.2077,
-      "r": 0.0968,
+      "oh": 0.0149,
+      "p": 0.1306,
+      "p95_seconds": 0.2186,
+      "r": 0.1093,
       "runs": 1,
       "sentences": 203,
+      "served_by": {},
       "sh": 0.0
     },
     "rules": {
-      "cpu_seconds_per_1000": 5.59,
-      "f1": 0.0467,
+      "cpu_seconds_per_1000": 7.19,
+      "domain_range_violations": 0.0,
+      "f1": 0.06,
       "f1_stdev": 0.0,
       "llm_tokens": {
         "input": 0,
@@ -72,13 +79,14 @@
       "llm_usd_per_1000": null,
       "model": null,
       "oc": 1.0,
-      "oh": 0.0033,
-      "p": 0.0571,
-      "p95_seconds": 0.0091,
-      "r": 0.0443,
+      "oh": 0.011,
+      "p": 0.0805,
+      "p95_seconds": 0.0133,
+      "r": 0.0542,
       "runs": 1,
       "sentences": 203,
-      "sh": 0.0025
+      "served_by": {},
+      "sh": 0.0049
     }
   }
 }

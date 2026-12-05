@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
+from collections.abc import Collection
 from typing import Any, ClassVar
 
 from textloom.languages import get_pack
@@ -39,6 +40,24 @@ def property_words(label: str) -> list[str]:
 
 def relation_label(label: str) -> str:
     return " ".join(re.sub(r"([a-z])([A-Z])", r"\1 \2", label).replace("_", " ").lower().split())
+
+
+def _stem(word: str, suffixes: tuple[str, ...]) -> str:
+    for suffix in suffixes:
+        if word.endswith(suffix) and len(word) - len(suffix) >= 4:
+            return word[: -len(suffix)]
+    return word
+
+
+def cue_matches(token: str, cues: Collection[str], suffixes: tuple[str, ...]) -> bool:
+    """A token is a cue of a property when it is one of its words, or of the same word family
+    by the language pack's derivational suffixes ("composed" for ``composer``)."""
+    if token in cues:
+        return True
+    if not suffixes:
+        return False
+    stem = _stem(token, suffixes)
+    return any(_stem(c, suffixes) == stem for c in cues)
 
 
 def relex_class_labels(
@@ -152,6 +171,7 @@ class RelationsStage:
     def _rules(self, ctx: Context, ancestors: dict[str, list[str]]) -> None:
         window = int(self.options.get("relation_window", 0))
         lemmas = self._sentence_lemmas(ctx)
+        suffixes = get_pack(ctx.language).derivational_suffixes
         by_sentence: dict[int, list[Mention]] = defaultdict(list)
         for m in ctx.mentions:
             if m.iri or m.entity_class:
@@ -170,7 +190,11 @@ class RelationsStage:
                         if a.id == b.id or a.start >= b.start:
                             continue
                         between = lemmas.get(sent.index, [])
-                        cue_hits = [p for p, lem in between if a.end <= p < b.start and lem in cues]
+                        cue_hits = [
+                            p
+                            for p, lem in between
+                            if a.end <= p < b.start and cue_matches(lem, cues, suffixes)
+                        ]
                         if not cue_hits:
                             continue
                         # "A is the <cue> of B" -> rel(B, A); otherwise text order first.

@@ -70,6 +70,9 @@ class LanguagePack:
     ner_class_words: Mapping[str, tuple[str, ...]] = field(default_factory=_empty_ner)
     #: Modifiers that make a noun chunk too generic to be a term ("other", "popular").
     generic_modifiers: frozenset[str] = frozenset()
+    #: Derivational suffixes, longest first: a relation cue matches a word of the same family
+    #: ("composer" ~ "composed") when both reduce to the same stem. Empty: exact match only.
+    derivational_suffixes: tuple[str, ...] = ()
     #: Personal pronouns that can stand for a named entity ("it", "he"); reference
     #: resolution of relation arguments uses them (ADR 0023). Empty: no pronoun resolution.
     pronouns: frozenset[str] = frozenset()
