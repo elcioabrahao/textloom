@@ -63,4 +63,5 @@ requirements did not anticipate.
   PyTorch index for the worker image is follow-up work.
 - The Lakeloom contract run found a Lakeloom bug (terms without a definition are rejected)
   and a Textloom bug (Lakeloom's nested error format was reported as `upstream_unavailable`).
-  The first is recorded as a strict xfail and a Lakeloom follow-up; the second is fixed.
+  Both are fixed (the Lakeloom one on its branch `fix/textloom-integration`, verified by the
+  contract test that had been a strict xfail).

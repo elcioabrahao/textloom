@@ -47,9 +47,7 @@ async def test_fr_out_03_draft_is_created_read_and_never_approved(settings: Sett
             "propose_add_concepts",
             {
                 "model": LAKELOOM_MODEL,
-                # A definition is sent because Lakeloom cannot create a term without one yet
-                # (see the xfail test below and docs/lakeloom-integration.md).
-                "terms": [{"name": name, "definition": "Created by a Textloom contract test."}],
+                "terms": [{"name": name}],  # no definition, as Textloom sends (FR-CAN-05)
                 "note": "Textloom contract test (NFR-TST-03); discarded by the test.",
             },
         )
@@ -77,13 +75,9 @@ async def test_fr_out_03_draft_is_created_read_and_never_approved(settings: Sett
             assert not done.is_error
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Lakeloom sends OpenMetadata a null description for a term without a definition "
-    "(HTTP 400); Textloom never generates definitions (FR-CAN-05). "
-    "Follow-up 6 in docs/lakeloom-integration.md.",
-)
 async def test_fr_can_05_term_without_definition_becomes_a_draft(settings: Settings) -> None:
+    """Textloom never generates definitions; Lakeloom used to reject such terms (fixed in
+    Lakeloom: CREATE_TERM gets an empty description)."""
     connect = http_client_factory(settings)
     async with connect() as client:
         session = LakeloomSession(client, settings.file_config.lakeloom.tools)

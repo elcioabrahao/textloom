@@ -70,27 +70,21 @@ Text quoted from documents is untrusted; Lakeloom already renders such text as q
 
 4. A way to open an empty draft (or a `propose_add_synonyms` tool): today synonyms of
    existing concepts can only be appended to an existing draft with `propose_change`.
-5. A `textloom-agent` client in the dev realm (`deploy/compose/keycloak-realm.json`): same
-   as `lakeloom-agent` (client credentials, default scopes `lakeloom:read lakeloom:propose`,
-   audience mapper `audience-lakeloom`) and **no optional scopes**, so it can never obtain
-   `lakeloom:review`, `publish` or `admin`. (Created in the running dev stack on 2026-12-05
-   by `scripts/dev/create_textloom_agent.py`; the realm file in Lakeloom still lacks it.)
-6. **Bug, blocks term candidates:** `propose_add_concepts` with a term that has no
-   `definition` fails: Lakeloom sends OpenMetadata a null `description` when it creates the
-   change set (`HTTP 400: query param description must not be null`), although `TermDraft`
-   documents `definition` as optional. Textloom never generates definitions (FR-CAN-05), so
-   every new-term candidate fails until Lakeloom sends an empty description (or a placeholder
-   that reviewers see). Found by the contract test
-   `tests/contract/test_lakeloom.py::test_fr_can_05_term_without_definition_becomes_a_draft`
-   (strict xfail; it will start failing when Lakeloom is fixed, as a reminder to drop the
-   marker). Verified 2026-12-05 against the running dev stack.
+5. ~~A `textloom-agent` client in the dev realm~~ **Done (2026-12-05)** in Lakeloom's
+   `deploy/compose/keycloak-realm.json`: client credentials, default scopes
+   `lakeloom:read lakeloom:propose`, audience `lakeloom`, **no optional scopes** (a request
+   for `lakeloom:review` is refused). Dev secret `textloom-agent-dev-secret-not-for-production`.
+6. ~~Bug: terms without a definition rejected~~ **Fixed (2026-12-05)** in Lakeloom: a
+   `CREATE_TERM` without a definition now carries an empty description (OpenMetadata
+   2.1.0-rc1 refused a missing one with `HTTP 400: query param description must not be
+   null`). Verified live by `tests/contract/test_lakeloom.py`.
 
 Observed error format, for reference: a failing Lakeloom tool returns
 `{"error": {"code", "message", "hint"}}` in its structured content; Textloom maps
 `validation_error`, `conflict`, `not_found` and `forbidden` to its own `validation_error`
 and keeps Lakeloom's code in `details.lakeloom_error`.
 
-These are to be opened as issues on the Lakeloom repository (owner's decision, M2 item 14).
+Items 1–4 are proposals to be opened as issues on the Lakeloom repository (owner's decision, M2 item 14); 5 and 6 are fixed on Lakeloom branch `fix/textloom-integration`.
 
 ## 4. Running both locally
 
@@ -101,8 +95,7 @@ the two stacks are started separately (ADR 0019):
 
 ```bash
 docker compose -f ../lakeloom/deploy/compose/docker-compose.yml up -d
-uv run python scripts/dev/create_textloom_agent.py          # once: textloom-agent client
-export TEXTLOOM_LAKELOOM_CLIENT_SECRET="$(cat ~/.config/textloom/lakeloom_client_secret)"
+uv run python scripts/dev/create_textloom_agent.py          # writes the dev secret file
 docker compose -f deploy/compose/docker-compose.yml up -d --build
 uv run pytest -m contract                                    # S3, Keycloak, Postgres, Lakeloom
 ```

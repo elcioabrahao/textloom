@@ -6,8 +6,8 @@
 # `textloom`), S3 http://localhost:18333 (bucket `textloom-docs`), Postgres localhost:15432,
 # worker metrics http://localhost:19464/metrics.
 #
-# Lakeloom runs as its own stack (../lakeloom/deploy/compose). Start it first and set
-# TEXTLOOM_LAKELOOM_CLIENT_SECRET to the textloom-agent secret to submit drafts (ADR 0019).
+# Lakeloom runs as its own stack (../lakeloom/deploy/compose); start it first. Its dev realm
+# defines the `textloom-agent` client, whose dev secret is the default below (ADR 0019).
 # S3 is served by SeaweedFS (Apache-2.0) because MinIO no longer publishes images (ADR 0019).
 
 name: textloom
@@ -26,7 +26,7 @@ x-textloom-env: &textloom-env
   TEXTLOOM_LAKELOOM_URL: ${TEXTLOOM_LAKELOOM_URL:-http://host.docker.internal:8000/mcp}
   TEXTLOOM_LAKELOOM_TOKEN_URL: ${TEXTLOOM_LAKELOOM_TOKEN_URL:-http://host.docker.internal:8180/realms/lakeloom/protocol/openid-connect/token}
   TEXTLOOM_LAKELOOM_CLIENT_ID: textloom-agent
-  TEXTLOOM_LAKELOOM_CLIENT_SECRET: ${TEXTLOOM_LAKELOOM_CLIENT_SECRET:-}
+  TEXTLOOM_LAKELOOM_CLIENT_SECRET: ${TEXTLOOM_LAKELOOM_CLIENT_SECRET:-textloom-agent-dev-secret-not-for-production}
 
 x-textloom-volumes: &textloom-volumes
   - ./textloom.yaml:/config/textloom.yaml:ro

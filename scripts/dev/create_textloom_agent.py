@@ -6,7 +6,9 @@ never obtain `lakeloom:review`, `publish` or `admin` (docs/lakeloom-integration.
 The generated secret is written to ~/.config/textloom/lakeloom_client_secret (mode 600) and
 never printed.
 
-Run it yourself (it uses the dev Keycloak admin account from the container environment):
+Lakeloom's dev realm file now defines `textloom-agent` itself; on such a stack this script
+only writes the realm's dev secret to the secret file. Run it yourself (it uses the dev
+Keycloak admin account from the container environment):
 
     uv run python scripts/dev/create_textloom_agent.py
 """
@@ -56,7 +58,23 @@ def main() -> None:
     h = {"Authorization": f"Bearer {token}"}
     api = f"{BASE}/admin/realms/{REALM}"
     if httpx.get(f"{api}/clients", params={"clientId": "textloom-agent"}, headers=h).json():
-        print("textloom-agent already exists; nothing changed")
+        # Lakeloom's realm file defines the client since the textloom-integration fix; keep
+        # the local secret file in step with it.
+        realm_secret = next(
+            (
+                c.get("secret")
+                for c in json.loads(REALM_JSON.read_text())["clients"]
+                if c["clientId"] == "textloom-agent"
+            ),
+            None,
+        )
+        if realm_secret:
+            SECRET_FILE.parent.mkdir(parents=True, exist_ok=True)
+            SECRET_FILE.write_text(realm_secret)
+            os.chmod(SECRET_FILE, 0o600)
+            print("textloom-agent comes from Lakeloom's realm file; secret file updated")
+        else:
+            print("textloom-agent already exists; nothing changed")
         return
     template = next(
         c
