@@ -39,6 +39,8 @@ class Sentence(_M):
     start: int
     end: int
     page: int | None
+    #: Language of the sentence's text unit (FR-EXT-11, ADR 0028).
+    language: str = "en"
 
 
 class Mention(_M):

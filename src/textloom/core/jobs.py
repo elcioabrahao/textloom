@@ -65,11 +65,13 @@ class Plan:
     to_process: list[tuple[int, str, str | None, str]]  # (doc id, uri, sha, media type)
     reusable: dict[int, int]  # doc id -> previous job_document id
     estimate: dict[str, Any]
+    kind: str = "extract"  # or "survey": parse only, to learn the documents' languages
 
     def fingerprint(self) -> dict[str, Any]:
         return {
             "profile": self.profile_hash,
             "pipeline": self.pipeline_hash,
+            "kind": self.kind,
             "snapshot": self.snapshot_hash,
             "docs": [(d, s) for d, _u, s, _m in self.to_process],
         }
@@ -79,8 +81,17 @@ def entity_namespace(workspace_id: str) -> str:
     return f"urn:textloom:{workspace_id}:entity/"
 
 
+#: The pipeline of a language survey: parse only (language identification happens there).
+SURVEY_PIPELINE: dict[str, Any] = {"stages": [], "thresholds": {}, "options": {}}
+
+
 def plan_job(
-    services: Services, workspace: str, *, only_failed: bool = False, uris: list[str] | None = None
+    services: Services,
+    workspace: str,
+    *,
+    only_failed: bool = False,
+    uris: list[str] | None = None,
+    kind: str = "extract",
 ) -> Plan:
     with services.db.session() as s:
         ws = get_workspace_row(s, workspace)
@@ -112,7 +123,7 @@ def plan_job(
                 hint="Refresh the corpus (refresh_corpus) or check list_documents.",
             )
         reusable: dict[int, int] = {}
-        for d in docs:
+        for d in docs if kind == "extract" else []:
             prev = s.scalar(
                 select(JobDocument.id)
                 .join(Job, Job.id == JobDocument.job_id)
@@ -127,14 +138,14 @@ def plan_job(
             )
             if prev is not None and d.sha256:
                 reusable[d.id] = prev
-        spec = pipeline_spec(services, ws)
+        spec = pipeline_spec(services, ws) if kind == "extract" else SURVEY_PIPELINE
         to_process = [(d.id, d.uri, d.sha256, d.media_type) for d in docs]
         seconds = sum(
             _SECONDS.get(m, 2.0) + (d.size / 4000) * 0.2
             for (did, _u, _s, m), d in zip(to_process, docs, strict=True)
             if did not in reusable
         )
-        estimate = {
+        estimate: dict[str, Any] = {
             "documents": len(to_process),
             "to_process": len(to_process) - len(reusable),
             "reused": len(reusable),
@@ -142,14 +153,27 @@ def plan_job(
             "llm": "low-confidence items only" if "adjudicator" in preset.stages else "none",
             "models": [m for st in preset.stages for m in _stage_models(st, preset.options)],
         }
+        if kind == "survey":
+            estimate = {
+                "documents": len(to_process),
+                "to_process": len(to_process),
+                "reused": 0,
+                "estimated_cpu_seconds": round(
+                    sum(_SECONDS.get(m, 1.0) for _d, _u, _s, m in to_process) + 2, 1
+                ),
+                "llm": "none",
+                "models": [],
+                "kind": "survey",
+            }
         return Plan(
             workspace_id=ws.id,
             profile_row_id=row.id,
             profile_hash=row.profile_hash,
-            pipeline_hash=ws.pipeline_hash,
+            pipeline_hash=ws.pipeline_hash if kind == "extract" else "survey",
             preset=ws.preset,
             snapshot_hash=corpus.snapshot_hash,
             pipeline=spec,
+            kind=kind,
             to_process=to_process,
             reusable=reusable,
             estimate=estimate,
@@ -161,9 +185,12 @@ def pipeline_spec(services: Services, ws: Workspace) -> dict[str, Any]:
     preset = get_preset(
         ws.preset, adjudicator_configured=bool(services.settings.adjudicator_provider)
     )
+    from textloom.core.workspaces import pipeline_options
+
     thresholds = dict(preset.thresholds)
     thresholds.update(ws.overrides.get("ontology", {}).get("global_thresholds", {}))
-    return {"stages": preset.stages, "thresholds": thresholds, "options": preset.options}
+    options = {**preset.options, **pipeline_options(ws.overrides)}
+    return {"stages": preset.stages, "thresholds": thresholds, "options": options}
 
 
 def _stage_models(stage: str, options: dict[str, Any] | None = None) -> list[str]:
@@ -185,6 +212,7 @@ def create_job(services: Services, plan: Plan, principal: str) -> str:
         job = Job(
             id=new_id("job"),
             workspace_id=plan.workspace_id,
+            kind=plan.kind,
             profile_id=plan.profile_row_id,
             profile_hash=plan.profile_hash,
             pipeline_hash=plan.pipeline_hash,
@@ -208,7 +236,7 @@ def create_job(services: Services, plan: Plan, principal: str) -> str:
         audit(
             s,
             principal,
-            "start_extraction_job",
+            "start_extraction_job" if plan.kind == "extract" else "survey_languages",
             job.id,
             workspace=plan.workspace_id,
             documents=len(plan.to_process),
@@ -424,6 +452,8 @@ def process(services: Services, item_id: int, cache: PipelineCache) -> None:
         jd.stats = {
             "pages": doc.pages,
             "language": doc.language,
+            "languages": dict(doc.languages),
+            "fallback_languages": list(ctx.stats.get("fallback_languages", [])),
             "language_mode": ctx.stats.get("language_mode", "pack"),
             "mentions": len(ctx.mentions),
             "facts": dict(statuses),
@@ -439,6 +469,7 @@ def process(services: Services, item_id: int, cache: PipelineCache) -> None:
         d = s.get(Document, doc_id)
         if d is not None:
             d.state, d.language, d.pages, d.error = "parsed", doc.language, doc.pages, None
+            d.languages = dict(doc.languages) or None
     finalize_if_done(services, job_id)
 
 
@@ -646,6 +677,7 @@ def build_report(items: list[JobDocument], facts: list[FactRow], job: Job) -> di
         "documents_in_language_fallback": sorted(
             i.uri for i in items if i.stats.get("language_mode") == "fallback"
         )[:50],
+        "languages": language_summary(items),
         "facts_by_status": dict(Counter(f.status for f in facts)),
         "facts_by_confidence": dict(bands),
         "rejected_by_rule": dict(rejected.most_common(20)),
@@ -656,6 +688,32 @@ def build_report(items: list[JobDocument], facts: list[FactRow], job: Job) -> di
         "cpu_seconds": round(seconds, 3),
         "llm_tokens": dict(tokens),
         "preset": job.preset,
+    }
+
+
+#: A document is "mixed" when its second language has at least this share of its letters.
+MIXED_SHARE = 0.1
+
+
+def language_summary(items: list[JobDocument]) -> dict[str, Any]:
+    """Documents per main language, mixed-language documents and languages processed in
+    fallback mode (no pack), from the per-document stats (FR-DOC-04, ADR 0028)."""
+    main: Counter[str] = Counter()
+    mixed: list[str] = []
+    fallback: set[str] = set()
+    for i in items:
+        if i.state not in ("done", "reused"):
+            continue
+        main[str(i.stats.get("language") or "unknown")] += 1
+        shares = cast(dict[str, float], i.stats.get("languages") or {})
+        if len(shares) > 1 and sorted(shares.values(), reverse=True)[1] >= MIXED_SHARE:
+            mixed.append(i.uri)
+        fallback.update(cast(list[str], i.stats.get("fallback_languages") or []))
+    return {
+        "documents_by_language": dict(main.most_common()),
+        "mixed_documents": sorted(mixed)[:50],
+        "mixed_documents_count": len(mixed),
+        "fallback_languages": sorted(fallback),
     }
 
 

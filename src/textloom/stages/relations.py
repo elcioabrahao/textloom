@@ -23,9 +23,11 @@ from collections.abc import Collection
 from typing import Any, ClassVar
 
 from textloom.languages import get_pack
+from textloom.languages.base import CHAR_SCRIPT_LANGUAGES
+from textloom.ontology.labels import property_name, property_names
 from textloom.pipeline.model import Mention, ValueMention, mention_id, trim_span
 from textloom.pipeline.runtime import Context, ModelLoader, RelationCandidate, domain_range_mode
-from textloom.stages.mentions_gliner import gliner_labels, load_gliner
+from textloom.stages.mentions_gliner import gliner_labels, label_language, load_gliner
 from textloom.stages.references import proper_name_span, resolve_references
 from textloom.stages.values import convert
 
@@ -83,6 +85,9 @@ class RelationsStage:
         self.loader = loader
         self.options = options
         self.soft = domain_range_mode(options) == "soft"
+        self._cue_cache: dict[
+            tuple[str, str, str], tuple[frozenset[str], tuple[str, ...], bool]
+        ] = {}
 
     def run(self, ctx: Context) -> None:
         extractors = self.options.get("relation_extractors", ["rules", "relex"])
@@ -134,10 +139,12 @@ class RelationsStage:
 
     def _resolve_references(self, ctx: Context, ancestors: dict[str, list[str]]) -> None:
         """Weak subjects and objects ("College", "It") -> the named mention (ADR 0023)."""
-        pack = get_pack(ctx.language)
+        langs = ctx.languages()
+        packs = [get_pack(lang) for lang in langs]
         class_words: dict[str, str] = {}
         for c in ctx.profile.body.concepts:
             words = [c.pref_label or "", *c.labels.get("en", []), *c.labels.get("", [])]
+            words += [w for lang in langs for w in c.labels.get(lang, [])]
             for w in words:
                 if w.strip():
                     class_words.setdefault(w.strip().lower(), c.iri)
@@ -148,8 +155,8 @@ class RelationsStage:
             ctx.mentions,
             ctx.relations,
             class_words=class_words,
-            pronouns=pack.pronouns,
-            articles=pack.articles,
+            pronouns=frozenset[str]().union(*(p.pronouns for p in packs)),
+            articles=tuple(dict.fromkeys(a for p in packs for a in p.articles)),
             ancestors=ancestors,
             domains=domains,
         )
@@ -171,15 +178,14 @@ class RelationsStage:
     def _rules(self, ctx: Context, ancestors: dict[str, list[str]]) -> None:
         window = int(self.options.get("relation_window", 0))
         lemmas = self._sentence_lemmas(ctx)
-        suffixes = get_pack(ctx.language).derivational_suffixes
         by_sentence: dict[int, list[Mention]] = defaultdict(list)
         for m in ctx.mentions:
             if m.iri or m.entity_class:
                 by_sentence[m.sentence].append(m)
         self._type_signature(ctx, ancestors, by_sentence)
         for rel in ctx.profile.body.relations:
-            cues = property_words(rel.label)
             for sent in ctx.sentences:
+                cues, suffixes, chars = self._cues(ctx, rel, sent.language)
                 group = [
                     m
                     for s in range(sent.index - window, sent.index + window + 1)
@@ -189,12 +195,16 @@ class RelationsStage:
                     for b in group:
                         if a.id == b.id or a.start >= b.start:
                             continue
-                        between = lemmas.get(sent.index, [])
-                        cue_hits = [
-                            p
-                            for p, lem in between
-                            if a.end <= p < b.start and cue_matches(lem, cues, suffixes)
-                        ]
+                        if chars:  # scripts without spaces: the label as a substring
+                            gap = ctx.doc.text[a.end : b.start].casefold()
+                            cue_hits = [a.end for cue in cues if cue in gap]
+                        else:
+                            between = lemmas.get(sent.index, [])
+                            cue_hits = [
+                                p
+                                for p, lem in between
+                                if a.end <= p < b.start and cue_matches(lem, cues, suffixes)
+                            ]
                         if not cue_hits:
                             continue
                         # "A is the <cue> of B" -> rel(B, A); otherwise text order first.
@@ -216,6 +226,37 @@ class RelationsStage:
                                     )
                                 )
                                 break
+
+    def _cues(
+        self, ctx: Context, rel: Any, language: str
+    ) -> tuple[frozenset[str], tuple[str, ...], bool]:
+        """Cue words of a property for text in ``language`` (ADR 0028): words of its labels
+        and alternative labels in that language (the profile's label when it has none), minus
+        the language's stop words and words under three letters (four without a stop-word
+        list). For scripts written without
+        spaces, the whole labels, matched as substrings."""
+        key = (ctx.profile.profile_hash, rel.iri, language)  # one stage serves many profiles
+        if key not in self._cue_cache:
+            pack = get_pack(language)
+            # Cue words always come from the text's language (rules read the text itself);
+            # ``label_language`` only decides the names given to the zero-shot models.
+            names = property_names(rel, language)
+            chars = language.split("-")[0] in CHAR_SCRIPT_LANGUAGES
+            if chars:
+                cues = frozenset(n.casefold() for n in names if n)
+            elif names == [rel.label]:  # only the main label: its words, as before ADR 0028
+                cues = frozenset(property_words(rel.label))
+            else:
+                stop = pack.stopwords | _STOP
+                words = {w for n in names for w in property_words(n)}
+                # Without the language's stop words, short function words ("aus", "von") are
+                # dropped by length.
+                shortest = 3 if pack.stopwords else 4
+                cues = frozenset(w for w in words if w not in stop and len(w) >= shortest)
+                if not cues:
+                    cues = frozenset(property_words(rel.label))
+            self._cue_cache[key] = (cues, pack.derivational_suffixes, chars)
+        return self._cue_cache[key]
 
     def _type_signature(
         self, ctx: Context, ancestors: dict[str, list[str]], by_sentence: dict[int, list[Mention]]
@@ -269,98 +310,110 @@ class RelationsStage:
         """GLiNER-relex with its own entity detection; heads and tails are aligned to the
         mentions already found (best overlap), otherwise they become new entity mentions or
         literal values."""
-        model = load_gliner(self.loader, "gliner-relex-base")
-        labels = gliner_labels(ctx.profile, int(self.options.get("gliner_all_concepts_max", 60)))
-        props: dict[str, str] = {}
-        for r in ctx.profile.body.relations:
-            props.setdefault(relation_label(r.label), r.iri)
-        for v in ctx.profile.body.values:
-            props.setdefault(relation_label(v.label), v.iri)
+        if not ctx.sentences:
+            return
+        model: Any = None
+        all_max = int(self.options.get("gliner_all_concepts_max", 60))
         value_props = {v.iri: v for v in ctx.profile.body.values}
         rel_by_iri = {r.iri: r for r in ctx.profile.body.relations}
         constrained = {c for r in ctx.profile.body.relations for c in (*r.domain, *r.range)}
         constrained |= {c for v in ctx.profile.body.values for c in v.domain}
-        class_labels = relex_class_labels(labels, constrained)
-        entity_labels = class_labels + (sorted(_LITERAL_LABELS) if value_props else [])
-        if not ctx.sentences or not props:
-            return
-        texts = [ctx.doc.text[s.start : s.end] for s in ctx.sentences]
-        _ents, rels = model.inference(
-            texts=texts,
-            labels=entity_labels,
-            relations=sorted(props),
-            flat_ner=True,
-            threshold=ctx.threshold("mention", 0.5),
-            relation_threshold=ctx.threshold("relation", 0.6),
-            return_relations=True,
-            batch_size=8,
-        )
-        for sent, predicted in zip(ctx.sentences, rels, strict=True):
-            for r in predicted:
-                prop = props.get(r["relation"])
-                if prop is None:
-                    continue
-                score = round(float(r["score"]), 6)
-                head = self._align(ctx, sent, r["head"], labels, as_value=False)
-                if not isinstance(head, Mention):
-                    continue
-                if prop in value_props:
-                    vp = value_props[prop]
-                    tail = self._align(ctx, sent, r["tail"], labels, as_value=True)
-                    if not isinstance(tail, ValueMention):
+        # Sentences of each language get class and relation names in that language (ADR 0028).
+        groups: dict[str, list[Any]] = {}
+        for sent in ctx.sentences:
+            groups.setdefault(sent.language, []).append(sent)
+        for lang, sents in groups.items():
+            names_in = label_language(self.options, lang)
+            labels = gliner_labels(ctx.profile, all_max, names_in)
+            props: dict[str, str] = {}
+            for r in ctx.profile.body.relations:
+                name = property_name(r, names_in) if names_in else r.label
+                props.setdefault(relation_label(name), r.iri)
+            for v in ctx.profile.body.values:
+                name = property_name(v, names_in) if names_in else v.label
+                props.setdefault(relation_label(name), v.iri)
+            if not props:
+                return
+            class_labels = relex_class_labels(labels, constrained)
+            entity_labels = class_labels + (sorted(_LITERAL_LABELS) if value_props else [])
+            model = model or load_gliner(self.loader, "gliner-relex-base")
+            texts = [ctx.doc.text[s.start : s.end] for s in sents]
+            _ents, rels = model.inference(
+                texts=texts,
+                labels=entity_labels,
+                relations=sorted(props),
+                flat_ner=True,
+                threshold=ctx.threshold("mention", 0.5),
+                relation_threshold=ctx.threshold("relation", 0.6),
+                return_relations=True,
+                batch_size=8,
+            )
+            for sent, predicted in zip(sents, rels, strict=True):
+                for r in predicted:
+                    prop = props.get(r["relation"])
+                    if prop is None:
                         continue
-                    value = convert(tail, vp.unit) if tail.kind == "number" else tail.value
-                    if value is None or not self.allows(
-                        head.types(ancestors), vp.domain_expanded, "relex"
-                    ):
+                    score = round(float(r["score"]), 6)
+                    head = self._align(ctx, sent, r["head"], labels, as_value=False)
+                    if not isinstance(head, Mention):
                         continue
-                    bound = tail.model_copy(update={"value": value, "unit": vp.unit})
-                    ctx.relations.append(
-                        RelationCandidate(
-                            subject=head,
-                            predicate=prop,
-                            object=bound,
-                            score=score,
-                            extractor="relex",
-                            sentence=sent.index,
-                        )
-                    )
-                    continue
-                rel = rel_by_iri[prop]
-                literal_tail = str(r["tail"].get("type") or "") in _LITERAL_LABELS
-                if not rel.range and literal_tail:
-                    # No declared range: a literal tail ("publication date": 2010) is allowed.
-                    value = self._align(ctx, sent, r["tail"], labels, as_value=True)
-                    if isinstance(value, ValueMention) and self.allows(
-                        head.types(ancestors), rel.domain_expanded, "relex"
-                    ):
+                    if prop in value_props:
+                        vp = value_props[prop]
+                        tail = self._align(ctx, sent, r["tail"], labels, as_value=True)
+                        if not isinstance(tail, ValueMention):
+                            continue
+                        value = convert(tail, vp.unit) if tail.kind == "number" else tail.value
+                        if value is None or not self.allows(
+                            head.types(ancestors), vp.domain_expanded, "relex"
+                        ):
+                            continue
+                        bound = tail.model_copy(update={"value": value, "unit": vp.unit})
                         ctx.relations.append(
                             RelationCandidate(
                                 subject=head,
                                 predicate=prop,
-                                object=value,
+                                object=bound,
                                 score=score,
                                 extractor="relex",
                                 sentence=sent.index,
                             )
                         )
-                    continue
-                tail = self._align(ctx, sent, r["tail"], labels, as_value=False)
-                if not isinstance(tail, Mention) or tail.id == head.id:
-                    continue
-                if self.allows(head.types(ancestors), rel.domain_expanded, "relex") and self.allows(
-                    tail.types(ancestors), rel.range_expanded, "relex"
-                ):
-                    ctx.relations.append(
-                        RelationCandidate(
-                            subject=head,
-                            predicate=prop,
-                            object=tail,
-                            score=score,
-                            extractor="relex",
-                            sentence=sent.index,
+                        continue
+                    rel = rel_by_iri[prop]
+                    literal_tail = str(r["tail"].get("type") or "") in _LITERAL_LABELS
+                    if not rel.range and literal_tail:
+                        # No declared range: a literal tail ("publication date": 2010) is allowed.
+                        value = self._align(ctx, sent, r["tail"], labels, as_value=True)
+                        if isinstance(value, ValueMention) and self.allows(
+                            head.types(ancestors), rel.domain_expanded, "relex"
+                        ):
+                            ctx.relations.append(
+                                RelationCandidate(
+                                    subject=head,
+                                    predicate=prop,
+                                    object=value,
+                                    score=score,
+                                    extractor="relex",
+                                    sentence=sent.index,
+                                )
+                            )
+                        continue
+                    tail = self._align(ctx, sent, r["tail"], labels, as_value=False)
+                    if not isinstance(tail, Mention) or tail.id == head.id:
+                        continue
+                    if self.allows(
+                        head.types(ancestors), rel.domain_expanded, "relex"
+                    ) and self.allows(tail.types(ancestors), rel.range_expanded, "relex"):
+                        ctx.relations.append(
+                            RelationCandidate(
+                                subject=head,
+                                predicate=prop,
+                                object=tail,
+                                score=score,
+                                extractor="relex",
+                                sentence=sent.index,
+                            )
                         )
-                    )
 
     def _align(
         self,

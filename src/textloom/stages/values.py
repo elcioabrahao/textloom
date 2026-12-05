@@ -19,6 +19,7 @@ from fractions import Fraction
 from typing import Any, ClassVar
 
 from textloom.languages import all_units, get_pack
+from textloom.ontology.labels import property_names
 from textloom.ontology.profile import ValueExtractor
 from textloom.pipeline.model import Mention, ValueMention
 from textloom.pipeline.runtime import Context, ModelLoader, RelationCandidate
@@ -46,12 +47,15 @@ def _patterns(language: str | None) -> _Patterns:
         units = "|".join(sorted((re.escape(u) for u in pack.all_units()), key=len, reverse=True))
         months = dict(pack.months)
         dates = [re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")]
+        # Year, month, day with CJK markers ("1999年10月1日"), in every language.
+        cjk = re.compile(r"(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日")
         if months:
             names = "|".join(sorted(months, key=len, reverse=True))
             dates += [
-                re.compile(rf"\b(\d{{1,2}})\s+({names})\s+(\d{{4}})\b", re.IGNORECASE),
+                re.compile(rf"\b(\d{{1,2}})\.?\s+({names})\s+(\d{{4}})\b", re.IGNORECASE),
                 re.compile(rf"\b({names})\s+(\d{{1,2}}),?\s+(\d{{4}})\b", re.IGNORECASE),
             ]
+        dates.insert(1, cjk)
         _PATTERNS[key] = _Patterns(
             number=re.compile(rf"(?<![\w.])({_NUM})(?:\s*({units})(?![\w]))?", re.IGNORECASE),
             dates=tuple(dates),
@@ -102,9 +106,9 @@ def find_values(
         for m in pattern.finditer(text):
             g = m.groups()
             try:
-                if i == 0:
+                if i in (0, 1):  # ISO, or year/month/day with CJK markers
                     d = date(int(g[0]), int(g[1]), int(g[2]))
-                elif i == 1:
+                elif i == 2:
                     d = date(int(g[2]), pats.months[g[1].lower()], int(g[0]))
                 else:
                     d = date(int(g[2]), pats.months[g[0].lower()], int(g[1]))
@@ -224,13 +228,17 @@ class ValuesStage:
         ctx.mentions = [
             m
             for m in ctx.mentions
-            if not (m.extractor == "gliner" and m.iri is None and _is_literal(m.text, ctx.language))
+            if not (
+                m.extractor == "gliner"
+                and m.iri is None
+                and _is_literal(m.text, ctx.sentence_language(m.sentence))
+            )
         ]
         props = ctx.profile.body.values
         ancestors = {c.iri: c.ancestors for c in ctx.profile.body.concepts}
         for sent in ctx.sentences:
             text = ctx.doc.text[sent.start : sent.end]
-            values = find_values(text, sent.start, sent.index, ctx.language)
+            values = find_values(text, sent.start, sent.index, sent.language)
             ctx.values.extend(values)
             mentions = [
                 m for m in ctx.mentions if m.sentence == sent.index and (m.iri or m.entity_class)
@@ -255,14 +263,23 @@ class ValuesStage:
         ancestors: dict[str, list[str]],
     ) -> tuple[float, int, RelationCandidate] | None:
         target = canonical_unit(prop.unit)
-        words = label_words(prop)
-        cue = _cue_near(ctx.doc.text, value.start, value.end, words)
+        # The label's words, and those of each label and alternative label in the sentence's
+        # language (ADR 0028); any one of them near the value is a cue.
+        cue_sets = [label_words(prop)] + [
+            ws
+            for name in property_names(prop, ctx.sentence_language(value.sentence))
+            if (ws := [w for w in re.split(r"[\s_]+", name.lower()) if w])
+        ]
+        cue_sets = list({tuple(ws): ws for ws in cue_sets}.values())
+        cue = any(_cue_near(ctx.doc.text, value.start, value.end, ws) for ws in cue_sets)
         others = [
             (v.start, v.end)
             for v in ctx.values
             if v.sentence == value.sentence and v.start != value.start
         ]
-        distance = _cue_distance(ctx.doc.text, value.start, value.end, words, others)
+        distance = min(
+            _cue_distance(ctx.doc.text, value.start, value.end, ws, others) for ws in cue_sets
+        )
         unit_match = (
             value.unit is not None
             and target is not None

@@ -22,6 +22,8 @@ licences from the model card on Hugging Face. Re-verify when versions change.
 | typer | 0.27.3 | MIT |
 | uvicorn | 0.55.0 | BSD-3-Clause |
 | starlette | 1.10.0 | BSD-3-Clause |
+| py3langid (language identification, bundled langid.py model; ADR 0028) | 0.4.0 | BSD-3-Clause |
+| numpy (py3langid dependency) | 2.5.5 | BSD-3-Clause |
 
 ## Libraries — worker extra `textloom-kg[nlp]`
 
@@ -36,6 +38,7 @@ licences from the model card on Hugging Face. Re-verify when versions change.
 | transformers, huggingface-hub (pulled by gliner / sentence-transformers) | 5.22.2 / 2.5.0 | Apache-2.0 |
 | pyshacl | 0.40.2 | Apache-2.0 |
 | rapidfuzz | 3.14.6 | MIT |
+| Babel (CLDR month names for languages without a pack; ADR 0028) | 2.19.0 | BSD-3-Clause (CLDR data: Unicode License v3) |
 
 ## Libraries — optional extras
 
@@ -112,4 +115,7 @@ Calls are made only when an operator configures a provider and a key (ADR 0015).
 | --- | --- | --- |
 | Cigars ontology 2.1.0 (Elcio Abrahão) | CC BY 4.0 | `tests/fixtures/ontology/cigars-2.1.0/` (copy) and `cigars-slice*.ttl` (subset) |
 | Fixture documents and gold file | CC BY 4.0 (written for this project) | `tests/fixtures/docs/`, `tests/fixtures/gold.json` |
+| RED^fm (Babelscape, revision `eae75dc9`) and SRED^fm (revision `2732d283`, Russian and Hindi test files) | CC BY-SA 4.0 | downloaded by `benchmarks/fetch_redfm.py`; never committed (ADR 0012, ADR 0028) |
+| Ukrainian Wikipedia article intros (pinned revisions in `benchmarks/ontologies/uk-silver-manifest.json`) | CC BY-SA 4.0 | downloaded by `benchmarks/build_uk_silver.py`; never committed |
+| Wikidata labels, aliases and descriptions of 32 properties and 10 classes | CC0 1.0 | `benchmarks/ontologies/redfm-wikidata.ttl` (built by `scripts/build_redfm_ontology.py`) |
 | Text2KGBench (commit `50a3d255`) | code Apache-2.0; data CC BY 4.0, derived from TekGen (CC BY-SA 2.0) and WebNLG 3.0 (**CC BY-NC-SA 4.0**) | downloaded by `benchmarks/fetch_text2kgbench.py`; never committed (ADR 0012) |

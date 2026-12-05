@@ -50,6 +50,19 @@ per-sentence metric. The report gives P/R/F1, the drop against the `txt` renderi
 of sentences that reach the parsed text whole, and facts that match no sentence (for example
 read in a running header). LLM systems are not run: the test is about parsing.
 
+## Multilingual benchmark (ADR 0028)
+
+`textloom bench redfm` measures extraction from natively written text in ten languages, never
+translations: RED^fm (human-revised; ar, de, en, es, fr, it, zh — the release target), SRED^fm
+for ru and hi, and a Ukrainian set built from Ukrainian Wikipedia and Wikidata with SRED^fm's
+method (`benchmarks/build_uk_silver.py`); the last three are **silver** and reported without
+a target. One ontology (`benchmarks/ontologies/redfm-wikidata.ttl`, RED^fm's 32 Wikidata
+properties with Wikidata labels in the ten languages) serves every language; `--labels en`
+keeps only English labels, `native` adds the passage's language, `all` keeps every language.
+Arguments are matched without language rules; compare languages through the ratio to
+llm-only on the same passages, since contents differ. Results:
+[2026-12-05-ci-multilingual.md](results/2026-12-05-ci-multilingual.md).
+
 ## Cigars corpus
 
 - 30–50 openly licensed texts about cigars, tobacco and growing regions, converted to PDF and

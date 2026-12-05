@@ -135,6 +135,8 @@ class GuideThresholds(_Strict):
     g13_rejection_share: float = 0.3
     g13_min_rejected: int = 3
     g14_regression_f1: float = 0.02
+    g15_min_language_share: float = 0.05
+    g15_min_label_coverage: float = 0.5
 
 
 class ParsingConfig(_Strict):

@@ -44,6 +44,7 @@ SYSTEMS = (
     "rules",
     "hybrid",
     "hybrid-soft",
+    "hybrid-en-names",
     "hybrid+adjudicator",
     "hybrid+adj-typed",
     "hybrid-soft+adj-typed",
@@ -53,6 +54,8 @@ SYSTEMS = (
 _VARIANTS: dict[str, tuple[str, dict[str, Any]]] = {
     "hybrid": ("balanced", {}),
     "hybrid-soft": ("balanced", {"domain_range": "soft"}),
+    # ADR 0028: zero-shot models get the ontology's English names whatever the text language.
+    "hybrid-en-names": ("balanced", {"label_language": "english"}),
     "hybrid+adjudicator": ("balanced+adjudicator", {}),
     "hybrid+adj-typed": ("balanced+adjudicator", {"adjudicate_pairs": "typed"}),
     "hybrid-soft+adj-typed": (
@@ -239,7 +242,13 @@ def run_pipeline_system(
                 sha256=hashlib.sha256(data).hexdigest(),
                 media_type="text/plain",
             )
-            doc = doc.model_copy(update={"language": "en"})
+            # Text2KGBench is English: the document and each of its units (ADR 0028).
+            doc = doc.model_copy(
+                update={
+                    "language": "en",
+                    "units": [u.model_copy(update={"language": "en"}) for u in doc.units],
+                }
+            )
             t0 = time.perf_counter()
             ctx = pipe.run(doc, profile, base_iri(item.ontology.id) + "entity/")
             result.seconds.append(time.perf_counter() - t0)

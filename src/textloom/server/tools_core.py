@@ -229,21 +229,36 @@ def register(server: MCPServer[Any], services: Services) -> None:
         name="update_workspace",
         title="Change workspace settings",
         description=(
-            "Change the preset and/or overrides of a workspace without editing the ontology. "
-            "`overrides` keys: thresholds {concept: number}, excluded_classes [concept], "
-            "local_synonyms {concept: [label]}, stop_terms [word]; concepts by IRI or exact "
-            "label. Recompiles the profile when overrides change. Side effects: local state "
+            "Change the preset, overrides and/or options of a workspace without editing the "
+            "ontology. `overrides` keys: thresholds {concept: number}, excluded_classes "
+            "[concept], local_synonyms {concept: [label]}, stop_terms [word]; concepts by IRI "
+            "or exact label. `options`: domain_range strict|soft (soft sends relations whose "
+            "types do not fit to review), adjudicate_pairs candidates|typed, label_language "
+            "english|text (names given to zero-shot models: the ontology's English labels, the "
+            "default, or its labels in the text's language), multilingual true|false (the "
+            "user's answer to 'are the documents in several languages or not in English?'), "
+            "detect_languages_first "
+            "true|false (survey the corpus languages before extracting); null resets an "
+            "option. Recompiles the profile when overrides change. Side effects: local state "
             "only. Ask the user before calling."
         ),
         annotations=LOCAL_WRITE_IDEMPOTENT,
     )
     @typed_errors
     async def update_workspace(
-        workspace: str, preset: str | None = None, overrides: dict[str, Any] | None = None
+        workspace: str,
+        preset: str | None = None,
+        overrides: dict[str, Any] | None = None,
+        options: dict[str, Any] | None = None,
     ) -> CallToolResult:
         principal = require_scope("textloom:run")
         result = await workspaces.update_workspace(
-            services, workspace, preset=preset, overrides=overrides, principal=principal.id
+            services,
+            workspace,
+            preset=preset,
+            overrides=overrides,
+            options=options,
+            principal=principal.id,
         )
         md = f"Updated workspace **{workspace}**: {', '.join(result['changed']) or 'no change'}."
         return ok(md, result, hint_after(services, workspace))

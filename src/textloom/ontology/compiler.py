@@ -37,7 +37,7 @@ from textloom.ontology.profile import (
     ValueExtractor,
 )
 
-COMPILER_VERSION = "0.1.0"
+COMPILER_VERSION = "0.2.0"  # 0.2.0: property labels by language (ADR 0028)
 MIN_LABEL_LENGTH = 2  # shorter labels ("A") cannot be matched on their own
 SHORT_LABEL_LENGTH = 4  # labels up to this length, and acronyms, match with exact case
 QUDT = Namespace("http://qudt.org/schema/qudt/")
@@ -291,6 +291,8 @@ def compile_profile(bundle: OntologyBundle, overrides: Overrides | None = None) 
                 iri=iri,
                 label=_first_text(g, s, RDFS.label, SKOS.prefLabel) or _local_name(iri),
                 description=_first_text(g, s, RDFS.comment, SKOS.definition),
+                labels=_by_lang([*_literals(g, s, SKOS.prefLabel), *_literals(g, s, RDFS.label)]),
+                alt_labels=_by_lang(_literals(g, s, SKOS.altLabel)),
                 domain=domain,
                 range=rng,
                 domain_expanded=expand(domain),
@@ -314,6 +316,8 @@ def compile_profile(bundle: OntologyBundle, overrides: Overrides | None = None) 
                 iri=iri,
                 label=_first_text(g, s, RDFS.label, SKOS.prefLabel) or _local_name(iri),
                 description=_first_text(g, s, RDFS.comment, SKOS.definition),
+                labels=_by_lang([*_literals(g, s, SKOS.prefLabel), *_literals(g, s, RDFS.label)]),
+                alt_labels=_by_lang(_literals(g, s, SKOS.altLabel)),
                 domain=domain,
                 domain_expanded=expand(domain),
                 datatype=rng[0] if rng else None,

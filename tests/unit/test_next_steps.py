@@ -11,6 +11,7 @@ from hypothesis import strategies as st
 from textloom.config import GuideThresholds
 from textloom.core.next_steps import (
     CorpusState,
+    LanguageState,
     OntologyState,
     SetupState,
     Step,
@@ -45,6 +46,8 @@ def ws(**kw: Any) -> WorkspaceState:
         "ontology": OntologyState(
             source="s", kind="file", status="ok", profile_hash="H", quality=QUALITY_OK
         ),
+        # The language question is answered (English only); G15 has its own tests.
+        "languages": LanguageState(multilingual=False),
     }
     base.update(kw)
     return WorkspaceState(**base)

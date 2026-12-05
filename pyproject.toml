@@ -27,6 +27,9 @@ dependencies = [
     "typer>=0.19,<1",
     "uvicorn>=0.55,<1",
     "starlette>=0.40",
+    # Language identification for every parsed document, also in the server's lexical
+    # preview (BSD-3-Clause; ADR 0028).
+    "py3langid==0.4.0",
 ]
 
 [project.optional-dependencies]
@@ -38,6 +41,8 @@ nlp = [
     "sentence-transformers>=6.3,<7",
     "pyshacl>=0.40.2,<0.41",
     "rapidfuzz>=3.14,<4",
+    # CLDR month names for languages without a pack (BSD-3-Clause; ADR 0028).
+    "babel>=2.17,<3",
     # Pulled by Docling, GLiNER and sentence-transformers. Listed here only so that
     # [tool.uv.sources] can take them from the CPU-only index on Linux (ADR 0020).
     "torch>=2.15,<3",
@@ -126,6 +131,7 @@ ignore = ["S101", "SIM905"]  # SIM905: word lists read better as split strings
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S", "N802"]
 "scripts/**" = ["S"]
+"benchmarks/**" = ["S310"]  # download scripts open fixed public URLs
 "src/textloom/state/migrations/**" = ["E501"]
 
 [tool.pyright]

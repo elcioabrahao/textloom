@@ -25,6 +25,7 @@ STATE_CHANGING = {
     "refresh_corpus",
     "preview_extraction",
     "start_extraction_job",
+    "survey_languages",
     "cancel_job",
     "export_results",
     "run_benchmark",
@@ -102,7 +103,10 @@ async def test_nfr_tst_05_scripted_agent_follows_the_guide(server: MCPServer[Any
             if step is None:
                 break
             visited.append(step["tool"])
-            result = await call(client, step["tool"], step["args"])
+            args = step["args"]
+            if step["id"] == "G15-ask-languages":  # the user answers: English documents only
+                args = {**args, "options": {"multilingual": False}}
+            result = await call(client, step["tool"], args)
             assert not result["_is_error"], result
             assert result["next"].startswith("next:")  # FR-GDE-10
             workspace = guide["workspace"] or (result.get("workspace") or {}).get("name")
@@ -175,7 +179,8 @@ async def test_fr_ws_update_workspace_triggers_new_preview(
         assert r["profile"]["changed"] is True
         g = await call(client, "get_next_steps", {"workspace": "w"})
         assert g["stage"] == "calibrate"
-        assert g["steps"][0]["signal"] == "G10"
+        assert g["steps"][0]["signal"] == "G15"  # the language question is still open
+        assert "G10" in [s["signal"] for s in g["steps"]]
         r = await call(client, "update_workspace", {"workspace": "w", "preset": "nope"})
         assert r["error"] == "validation_error"
 
@@ -286,6 +291,9 @@ async def test_nfr_tst_05_scripted_agent_runs_a_job_by_following_the_guide(
                 client, "get_next_steps", {"workspace": workspace} if workspace else {}
             )
     assert visited[:3] == ["load_ontology", "register_corpus", "create_workspace"]
+    # The guide asks about languages; its suggested answer asks for a survey first (G15).
+    assert visited[3:5] == ["update_workspace", "survey_languages"]
+    assert visited.index("survey_languages") < visited.index("start_extraction_job")
     assert "preview_extraction" in visited
     assert "start_extraction_job" in visited
     assert guide["stage"] in ("review", "maintain")

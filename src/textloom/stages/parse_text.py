@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 
 from textloom.documents import ParsedDocument, TextUnit, UnitKind
-from textloom.stages.language import detect_language
+from textloom.stages import language as lang_id
 
 _BLOCK = re.compile(r"[^\n\f](?:[^\f]*?)(?=\n[ \t]*\n|\f|\Z)", re.DOTALL)
 _MD_HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
@@ -74,6 +74,7 @@ def parse_text(data: bytes, *, uri: str, sha256: str, media_type: str) -> Parsed
             )
         )
         page_start_block = False
+    language, shares, units = lang_id.annotate(units, text)
     return ParsedDocument(
         uri=uri,
         sha256=sha256,
@@ -82,5 +83,6 @@ def parse_text(data: bytes, *, uri: str, sha256: str, media_type: str) -> Parsed
         text=text,
         units=units,
         pages=page,
-        language=detect_language(text),
+        language=language,
+        languages=shares,
     )

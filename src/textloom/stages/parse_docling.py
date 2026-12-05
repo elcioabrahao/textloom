@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from textloom.documents import ParsedDocument, TextUnit, UnitKind
-from textloom.stages.language import detect_language
+from textloom.stages import language as lang_id
 
 _WS = re.compile(r"\s+")
 
@@ -200,14 +200,16 @@ def parse_docling(
         if media_type == "application/pdf"
         else (max((u.page or 1) for u in builder.units) if builder.units else 1)
     )
+    language, shares, units = lang_id.annotate(builder.units, text)
     return ParsedDocument(
         uri=uri,
         sha256=sha256,
         media_type=media_type,
         parser=f"docling-{pdf_pipeline}" if media_type == "application/pdf" else "docling-docx",
         text=text,
-        units=builder.units,
+        units=units,
         pages=pages,
-        language=detect_language(text),
+        language=language,
+        languages=shares,
         tables=tables,
     )

@@ -114,11 +114,14 @@ class LinkingStage:
     # ---------------------------------------------------------------- typed mentions
 
     def _lemmatiser(self, ctx: Context) -> Any:
-        nlp = load_nlp(self.loader, ctx.language)
-        has_lemma = nlp.has_pipe("lemmatizer")
+        """Lemmas with the pipeline of the mention's language (ADR 0028)."""
+        pipes: dict[str, Any] = {}
 
-        def lemma(text: str) -> str:
-            if not has_lemma:
+        def lemma(text: str, language: str) -> str:
+            if language not in pipes:
+                pipes[language] = load_nlp(self.loader, language)
+            nlp = pipes[language]
+            if not nlp.has_pipe("lemmatizer"):
                 return normalise_surface(text)
             return normalise_surface(" ".join(t.lemma_ for t in nlp(text)))
 
@@ -132,7 +135,7 @@ class LinkingStage:
         if exact:
             m.iri, m.link_method, m.link_score = exact[0], "exact", 1.0
             return
-        lemma = lemma_of(m.text)
+        lemma = lemma_of(m.text, ctx.sentence_language(m.sentence))
         by_lemma = sorted(idx.label_owner.get(lemma, set()) & allowed)
         if by_lemma:
             m.iri, m.link_method, m.link_score = by_lemma[0], "lemma", 0.95

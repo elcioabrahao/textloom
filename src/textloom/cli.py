@@ -203,7 +203,9 @@ def models_download(
 
 @app.command()
 def bench(
-    benchmark: Annotated[str, typer.Argument(help="text2kgbench or format-loss")] = "text2kgbench",
+    benchmark: Annotated[
+        str, typer.Argument(help="text2kgbench, format-loss or redfm")
+    ] = "text2kgbench",
     subset: Annotated[str, typer.Option(help="ci (203 sentences) or full")] = "ci",
     systems: Annotated[
         str | None,
@@ -216,6 +218,14 @@ def bench(
         str | None,
         typer.Option(help="format-loss only: comma-separated layouts (default: all)"),
     ] = None,
+    languages: Annotated[
+        str | None,
+        typer.Option(help="redfm only: comma-separated languages (default: all ten)"),
+    ] = None,
+    labels: Annotated[
+        str,
+        typer.Option(help="redfm only: ontology label modes, comma-separated: en, native, all"),
+    ] = "en,native",
     runs: Annotated[int, typer.Option(help="runs for non-deterministic (LLM) systems")] = 3,
     data: Annotated[Path, typer.Option(help="benchmark data root")] = Path("benchmarks/data"),
     out: Annotated[Path | None, typer.Option(help="write the Markdown report here")] = None,
@@ -228,9 +238,13 @@ def bench(
     """Run a benchmark through the normal pipeline (FR-EVAL-01..04, FR-EVAL-06).
 
     ``format-loss`` renders the Text2KGBench sentences to PDF and DOCX layouts, parses them and
-    reports the F1 drop against plain text (FR-EVAL-04, ADR 0025)."""
-    if benchmark not in ("text2kgbench", "format-loss"):
-        raise typer.BadParameter("use text2kgbench or format-loss")
+    reports the F1 drop against plain text (FR-EVAL-04, ADR 0025). ``redfm`` measures
+    extraction from natively written text in ten languages (ADR 0028)."""
+    if benchmark not in ("text2kgbench", "format-loss", "redfm"):
+        raise typer.BadParameter("use text2kgbench, format-loss or redfm")
+    if benchmark == "redfm":
+        _redfm(subset, systems, languages, labels, data, out, json_out)
+        return
     import importlib.util
 
     from textloom.evaluation.harness import SYSTEMS, report_markdown, run_benchmark
@@ -309,6 +323,81 @@ def bench(
                 indent=2,
                 sort_keys=True,
             ),
+            encoding="utf-8",
+        )
+    typer.echo(md)
+
+
+def _redfm(
+    subset: str,
+    systems: str | None,
+    languages: str | None,
+    labels: str,
+    data: Path,
+    out: Path | None,
+    json_out: Path | None,
+) -> None:
+    """Multilingual benchmark on RED^fm, SRED^fm and the Ukrainian silver set (ADR 0028)."""
+    import importlib.util
+    from typing import Any
+
+    from textloom.evaluation import redfm
+    from textloom.evaluation.harness import SYSTEMS
+    from textloom.pipeline.runtime import ModelLoader
+
+    scripts = Path(__file__).resolve().parents[2] / "benchmarks"
+    modules: dict[str, Any] = {}
+    for name in ("fetch_redfm", "build_uk_silver"):
+        spec = importlib.util.spec_from_file_location(name, scripts / f"{name}.py")
+        if spec is None or spec.loader is None:
+            raise typer.BadParameter("run from a source checkout (benchmarks/ scripts needed)")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        modules[name] = module
+    root = Path(modules["fetch_redfm"].fetch(data))
+    langs = [x.strip() for x in (languages or ",".join(redfm.LANGUAGES)).split(",") if x.strip()]
+    unknown_langs = sorted(set(langs) - set(redfm.LANGUAGES))
+    if unknown_langs:
+        raise typer.BadParameter(f"unknown languages {unknown_langs}; use {list(redfm.LANGUAGES)}")
+    if "uk" in langs and not (root / "test.uk.jsonl").exists():
+        modules["build_uk_silver"].fetch(root)
+    modes = [x.strip() for x in labels.split(",") if x.strip()]
+    if sorted(set(modes) - set(redfm.LABEL_MODES)):
+        raise typer.BadParameter(f"labels must be among {list(redfm.LABEL_MODES)}")
+    chosen = [s.strip() for s in (systems or "hybrid,llm-only").split(",") if s.strip()]
+    unknown = sorted(set(chosen) - set(SYSTEMS))
+    if unknown:
+        raise typer.BadParameter(f"unknown systems {unknown}; use {list(SYSTEMS)}")
+    settings = Settings()
+
+    def provider_factory(system: str) -> object:
+        from textloom.llm import get_provider
+
+        return get_provider(settings.llm_provider)
+
+    loader = ModelLoader(settings.file_config.licences, settings.model_cache)
+    try:
+        results = redfm.run_redfm(
+            root,
+            subset=subset,
+            systems=chosen,
+            languages=langs,
+            label_modes=modes,
+            loader=loader,
+            provider_factory=provider_factory,
+            progress=lambda m: typer.echo(m, err=True),
+        )
+    except TextloomError as exc:
+        _fail(exc)
+        return
+    md = redfm.report_markdown(results, __version__, subset, f"RED^fm `{root.name}`")
+    if out:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(md, encoding="utf-8")
+    if json_out:
+        json_out.parent.mkdir(parents=True, exist_ok=True)
+        json_out.write_text(
+            json.dumps({"subset": subset, "rows": [r.row() for r in results]}, indent=2),
             encoding="utf-8",
         )
     typer.echo(md)

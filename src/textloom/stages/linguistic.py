@@ -32,9 +32,17 @@ class LinguisticStage:
         self.options = options
 
     def run(self, ctx: Context) -> None:
-        nlp = load_nlp(self.loader, ctx.language)
-        texts = [u.text for u in ctx.doc.units]
-        for unit, sdoc in zip(ctx.doc.units, nlp.pipe(texts), strict=True):
+        # Each unit is processed with the pipeline of its own language (ADR 0028).
+        by_lang: dict[str, list[Any]] = {}
+        for unit in ctx.doc.units:
+            by_lang.setdefault(ctx.unit_language(unit.index), []).append(unit)
+        parsed: dict[int, Any] = {}
+        for lang, units in by_lang.items():
+            nlp = load_nlp(self.loader, lang)
+            for unit, sdoc in zip(units, nlp.pipe([u.text for u in units]), strict=True):
+                parsed[unit.index] = sdoc
+        for unit in ctx.doc.units:
+            sdoc = parsed[unit.index]
             ctx.spacy_docs[unit.index] = sdoc
             for sent in sdoc.sents:
                 text = sent.text
@@ -47,5 +55,6 @@ class LinguisticStage:
                         start=unit.start + sent.start_char,
                         end=unit.start + sent.end_char,
                         page=unit.page,
+                        language=ctx.unit_language(unit.index),
                     )
                 )

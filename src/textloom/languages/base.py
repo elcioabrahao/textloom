@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from textloom.errors import LicenceBlockedError, UpstreamUnavailableError
 
@@ -106,19 +106,74 @@ class LanguagePack:
         return loader.memo(f"spacy-blank-{self.code}", lambda: blank_pipeline(self.code))
 
 
+#: Languages written without spaces between words (ADR 0028).
+CHAR_SCRIPT_LANGUAGES = frozenset({"zh", "ja", "th", "lo", "km", "my", "bo"})
+
+
+class CharTokenizer:
+    """One token per character (spaces dropped), for scripts written without spaces when
+    spaCy needs an extra segmenter for them (Japanese, Thai...): ontology labels then match
+    character by character."""
+
+    def __init__(self, vocab: Any) -> None:
+        self.vocab = vocab
+
+    def __call__(self, text: str) -> Any:
+        from spacy.tokens import Doc
+
+        words: list[str] = []
+        spaces: list[bool] = []
+        for ch in text:
+            if ch.isspace():
+                if spaces:
+                    spaces[-1] = True
+                continue
+            words.append(ch)
+            spaces.append(False)
+        return Doc(self.vocab, words=words, spaces=spaces)
+
+
 def blank_pipeline(code: str) -> Any:
-    """``spacy.blank`` with a sentencizer; the multi-language tokenizer if spaCy has none."""
+    """``spacy.blank`` with a sentencizer; the multi-language tokenizer if spaCy has none,
+    with one token per character for scripts written without spaces."""
     import spacy
 
     try:
         nlp = spacy.blank(code)
     except ImportError:
         nlp = spacy.blank("xx")
+        if code in CHAR_SCRIPT_LANGUAGES:
+            nlp.tokenizer = CharTokenizer(nlp.vocab)
     nlp.add_pipe("sentencizer")
     return nlp
 
 
+def cldr_months(code: str) -> Mapping[str, int]:
+    """Month names of a language from CLDR through Babel (wide and abbreviated, in running
+    text and stand-alone forms, so "октября" and "октябрь" both count), lower case. Empty when
+    Babel is not installed or the language is unknown to CLDR (ADR 0028)."""
+    try:
+        from babel.dates import get_month_names
+    except ImportError:  # pragma: no cover - server-only installs
+        return MappingProxyType({})
+    out: dict[str, int] = {}
+    try:
+        for width in ("wide", "abbreviated"):
+            for context in ("format", "stand-alone"):
+                names = cast(dict[int, str], get_month_names(width, context, locale=code))
+                for num, raw in names.items():
+                    name = str(raw).lower()
+                    if any(ch.isalpha() for ch in name) and not name[0].isdigit():
+                        out.setdefault(name, int(num))
+                        out.setdefault(name.rstrip("."), int(num))
+    except Exception:  # unknown locale
+        return MappingProxyType({})
+    return MappingProxyType(out)
+
+
 def fallback_pack(code: str) -> LanguagePack:
     """Language-neutral processing for a language without a pack (FR-EXT-11): tokens and
-    sentences only, lower-case lexical matching, unit symbols but no unit words or months."""
-    return LanguagePack(code=code, name=f"fallback ({code})", fallback=True)
+    sentences, lower-case lexical matching, unit symbols, and month names from CLDR."""
+    return LanguagePack(
+        code=code, name=f"fallback ({code})", fallback=True, months=cldr_months(code)
+    )

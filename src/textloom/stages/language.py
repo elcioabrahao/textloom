@@ -1,46 +1,108 @@
-"""Light language detection by stop-word counts (FR-DOC-04, FR-EXT-11).
+"""Language identification for documents and text units (FR-DOC-04, FR-EXT-11; ADR 0028).
 
-Deliberately small and dependency-free; it only needs to pick label languages and a language
-pack. Stop words come from the installed packs; a few lists below are kept for
-*identification only*, so that a document in a language without a pack is recognised and
-processed in fallback mode instead of being treated as English (ADR 0017). Returns ``None``
-when the evidence is too thin.
+``py3langid`` (BSD-3-Clause; a langid.py fork with its naive Bayes model) restricted to the
+languages with a two-letter ISO 639-1 code (its other classes are dialects and minority
+languages that pull Chinese towards Wu or Spanish towards Extremaduran). Measured on natively
+written RED^fm passages in ten languages: 98.6-100 % correct per passage, under 0.2 ms each
+(ADR 0028).
+
+Every text unit with enough letters gets its own language; shorter units (headings, labels,
+numbers) take the language of the nearest preceding unit, else the next one, else the
+document's. The document's language is the one with most letters. A language without a pack
+is processed in fallback mode and reported; nothing is assumed to be English except text too
+short to tell (no letters to extract from).
 """
 
 from __future__ import annotations
 
+import math
 import re
+from collections import Counter
+from functools import cache
+from typing import Any, cast
 
-from textloom.languages import installed_packs
-
-# Identification only: recognising a language is not supporting it.
-_IDENTIFY_ONLY: dict[str, frozenset[str]] = {
-    "pt": frozenset(
-        "o a os as de do da dos das e que em um uma para com não por se na no mais como é são "
-        "ao pelo pela também".split()
-    ),
-    "es": frozenset(
-        "el la los las de del y que en un una para con no por se es son al lo como más pero "
-        "sus".split()
-    ),
-}
-_WORD = re.compile(r"[^\W\d_]+", re.UNICODE)
+#: Letters a unit needs for its own language; shorter units inherit a neighbour's.
+MIN_LETTERS = 40
+#: Below this posterior probability the guess is ignored (the unit inherits).
+MIN_PROBABILITY = 0.6
+_LETTER = re.compile(r"[^\W\d_]", re.UNICODE)
 
 
-def _stopwords() -> dict[str, frozenset[str]]:
-    out = dict(_IDENTIFY_ONLY)
-    for code, pack in installed_packs().items():
-        if pack.stopwords:
-            out[code] = pack.stopwords
+@cache
+def _identifier() -> Any:
+    import py3langid.langid as langid
+
+    model = cast(Any, langid)
+    model.classify("")  # loads the bundled model into langid.IDENTIFIER
+    ident = model.IDENTIFIER
+    codes = [str(c) for c in cast(list[Any], ident.nb_classes)]
+    ident.set_languages([c for c in codes if len(c) == 2])
+    return ident
+
+
+def letters(text: str) -> int:
+    return len(_LETTER.findall(text))
+
+
+def identify(text: str) -> tuple[str, float] | None:
+    """(ISO 639-1 code, posterior probability) or ``None`` when there is too little text."""
+    if letters(text) < MIN_LETTERS:
+        return None
+    ranked = _identifier().rank(text[:20000])
+    top = ranked[0][1]
+    prob = 1.0 / sum(math.exp(score - top) for _, score in ranked)
+    return ranked[0][0], prob
+
+
+def detect_language(text: str) -> str | None:
+    """The language of a whole text, or ``None`` when it is too short to tell."""
+    got = identify(text)
+    return got[0] if got and got[1] >= MIN_PROBABILITY else None
+
+
+def unit_languages(texts: list[str], document: str | None = None) -> list[str | None]:
+    """One language per unit: its own when it has enough text, else the nearest preceding
+    unit's, else the next one's, else ``document``."""
+    own: list[str | None] = []
+    for text in texts:
+        got = identify(text)
+        own.append(got[0] if got and got[1] >= MIN_PROBABILITY else None)
+    out: list[str | None] = []
+    last: str | None = None
+    for i, lang in enumerate(own):
+        if lang is not None:
+            last = lang
+            out.append(lang)
+            continue
+        if last is None:
+            last_next = next((x for x in own[i + 1 :] if x is not None), None)
+            out.append(last_next or document)
+        else:
+            out.append(last)
     return out
 
 
-def detect_language(text: str, min_hits: int = 3) -> str | None:
-    words = [w.lower() for w in _WORD.findall(text[:20000])]
-    scores = {lang: sum(1 for w in words if w in sw) for lang, sw in _stopwords().items()}
-    lang, best = max(sorted(scores.items()), key=lambda kv: kv[1])
-    if best < min_hits:
-        return None
-    if sum(1 for s in scores.values() if s == best) > 1:
-        return None
-    return lang
+def language_shares(texts: list[str], languages: list[str | None]) -> dict[str, float]:
+    """Share of letters per language, largest first (rounded to 4 places)."""
+    count: Counter[str] = Counter()
+    for text, lang in zip(texts, languages, strict=True):
+        if lang:
+            count[lang] += letters(text)
+    total = sum(count.values())
+    if not total:
+        return {}
+    return {k: round(v / total, 4) for k, v in count.most_common()}
+
+
+def annotate(units: list[Any], text: str) -> tuple[str | None, dict[str, float], list[Any]]:
+    """Language of the document, its shares, and the units with ``language`` set."""
+    texts = [u.text for u in units]
+    whole = detect_language(text)
+    langs = unit_languages(texts, whole)
+    shares = language_shares(texts, langs)
+    document = next(iter(shares), None) or whole
+    return (
+        document,
+        shares,
+        [u.model_copy(update={"language": lang}) for u, lang in zip(units, langs, strict=True)],
+    )

@@ -7,6 +7,10 @@ spaCy ``PhraseMatcher`` on three attributes:
 - ``LEMMA`` when the pipeline has a lemmatizer, so "fermented leaves" also matches labels in
   their base form. Lemma-only matches score lower than exact matches.
 
+Text in a language is matched with the labels in that language and the untagged ones; a
+concept without a label in that language keeps all its labels (FR-ONT-06, ADR 0028). Each text
+unit uses the matchers of its own language.
+
 Overlapping matches keep the longest span. A span owned by several concepts is kept with all
 of them and flagged as a disagreement (an ambiguity for review, never a silent choice).
 """
@@ -16,13 +20,14 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Any, ClassVar
 
+from textloom.ontology.labels import patterns_for
 from textloom.pipeline.model import Mention, mention_id
 from textloom.pipeline.runtime import Context, ModelLoader
 from textloom.stages.linguistic import load_nlp
 
 
 class _Compiled:
-    def __init__(self, nlp: Any, ctx: Context) -> None:
+    def __init__(self, nlp: Any, ctx: Context, language: str) -> None:
         from spacy.matcher import PhraseMatcher
 
         self.lower = PhraseMatcher(nlp.vocab, attr="LOWER")
@@ -33,7 +38,7 @@ class _Compiled:
         orth: dict[str, set[str]] = defaultdict(set)
         lemma_src: dict[str, set[str]] = defaultdict(set)
         for concept in ctx.profile.body.concepts:
-            for p in concept.patterns:
+            for p in patterns_for(concept, language):
                 if p.case_sensitive:
                     orth[p.text].add(concept.iri)
                 else:
@@ -66,20 +71,20 @@ class LexicalMentionsStage:
         self.options = options
         self._compiled: dict[tuple[str, str], _Compiled] = {}
 
-    def _matchers(self, ctx: Context) -> _Compiled:
-        key = (ctx.profile.profile_hash, ctx.language)
+    def _matchers(self, ctx: Context, language: str) -> _Compiled:
+        key = (ctx.profile.profile_hash, language)
         if key not in self._compiled:
-            self._compiled[key] = _Compiled(load_nlp(self.loader, ctx.language), ctx)
+            self._compiled[key] = _Compiled(load_nlp(self.loader, language), ctx, language)
         return self._compiled[key]
 
     def run(self, ctx: Context) -> None:
         from spacy.util import filter_spans
 
-        m = self._matchers(ctx)
         for unit in ctx.doc.units:
             sdoc = ctx.spacy_docs.get(unit.index)
             if sdoc is None:
                 continue
+            m = self._matchers(ctx, ctx.unit_language(unit.index))
             spans: list[Any] = []
             kinds: dict[tuple[int, int], set[str]] = defaultdict(set)
             owners: dict[tuple[int, int], set[str]] = defaultdict(set)

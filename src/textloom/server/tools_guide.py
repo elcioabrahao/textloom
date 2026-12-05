@@ -7,7 +7,7 @@ source that cannot be read goes to ``unavailable`` and only its signals are skip
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from mcp.server.mcpserver import MCPServer
 from mcp_types import CallToolResult, ToolAnnotations
@@ -20,6 +20,7 @@ from textloom.core.next_steps import (
     CorpusState,
     GuideResult,
     JobState,
+    LanguageState,
     OntologyState,
     ReviewState,
     SetupState,
@@ -155,12 +156,20 @@ def gather_workspace(services: Services, ref: str) -> WorkspaceState:
         )
         active = s.scalar(
             select(Job)
-            .where(Job.workspace_id == ws.id, Job.status.in_(("queued", "running")))
+            .where(
+                Job.workspace_id == ws.id,
+                Job.kind == "extract",
+                Job.status.in_(("queued", "running")),
+            )
             .order_by(Job.created_at.desc())
         )
         last = s.scalar(
             select(Job)
-            .where(Job.workspace_id == ws.id, Job.status.in_(("succeeded", "partial", "failed")))
+            .where(
+                Job.workspace_id == ws.id,
+                Job.kind == "extract",
+                Job.status.in_(("succeeded", "partial", "failed")),
+            )
             .order_by(Job.created_at.desc())
         )
         changed = 0
@@ -214,7 +223,63 @@ def gather_workspace(services: Services, ref: str) -> WorkspaceState:
             lakeloom_model=_lakeloom_model(services, ws.ontology_source),
             release=row.release if row else None,
             latest_release=row.latest_release if row else None,
+            languages=_language_state(s, ws, corpus, row),
         )
+
+
+def _language_state(s: Any, ws: Any, corpus: Any, row: Any) -> LanguageState:
+    """Languages of the corpus documents, the user's answers and label coverage (G15)."""
+    from textloom.core.profiles import profile_from_row
+    from textloom.languages import get_pack
+
+    opts = ws.overrides.get("options", {})
+    by_lang: dict[str, int] = {}
+    undetected = mixed = 0
+    if corpus is not None:
+        for d in s.scalars(
+            select(Document).where(
+                Document.corpus_id == corpus.id, Document.state.in_(("registered", "parsed"))
+            )
+        ):
+            if d.state == "registered":
+                undetected += 1
+                continue
+            lang = d.language or "unknown"
+            by_lang[lang] = by_lang.get(lang, 0) + 1
+            shares = sorted(cast(dict[str, float], d.languages or {}).values(), reverse=True)
+            if len(shares) > 1 and shares[1] >= 0.1:
+                mixed += 1
+    survey = s.scalar(
+        select(Job.id).where(
+            Job.workspace_id == ws.id, Job.kind == "survey", Job.status.in_(("queued", "running"))
+        )
+    )
+    coverage: dict[str, float] = {}
+    profile = profile_from_row(row) if row is not None and row.status == "ok" else None
+    if profile is not None:
+        concepts = profile.body.concepts
+        for lang in by_lang:
+            if lang == "unknown" or not concepts:
+                continue
+            tags = {lang, ""} if lang == "en" else {lang}
+            have = sum(
+                1
+                for c in concepts
+                if any(k.split("-")[0] in tags for k in (*c.labels, *c.alt_labels))
+            )
+            coverage[lang] = round(have / len(concepts), 4)
+    return LanguageState(
+        multilingual=opts.get("multilingual"),
+        detect_languages_first=opts.get("detect_languages_first"),
+        documents_by_language=dict(sorted(by_lang.items(), key=lambda kv: (-kv[1], kv[0]))),
+        undetected_documents=undetected,
+        mixed_documents=mixed,
+        survey_job=survey,
+        fallback_languages=sorted(
+            lang for lang in by_lang if lang != "unknown" and get_pack(lang).fallback
+        ),
+        label_coverage=coverage,
+    )
 
 
 def _review_state(services: Services, ws_id: str) -> ReviewState:

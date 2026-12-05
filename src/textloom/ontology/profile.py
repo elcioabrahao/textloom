@@ -46,6 +46,9 @@ class RelationEntry(_Frozen):
     iri: str
     label: str
     description: str | None
+    # language ("" = none) -> labels / alternative labels (FR-ONT-06, ADR 0028)
+    labels: dict[str, list[str]] = Field(default_factory=dict[str, list[str]])
+    alt_labels: dict[str, list[str]] = Field(default_factory=dict[str, list[str]])
     domain: list[str]
     range: list[str]
     domain_expanded: list[str]
@@ -58,6 +61,8 @@ class ValueExtractor(_Frozen):
     iri: str
     label: str
     description: str | None
+    labels: dict[str, list[str]] = Field(default_factory=dict[str, list[str]])
+    alt_labels: dict[str, list[str]] = Field(default_factory=dict[str, list[str]])
     domain: list[str]
     domain_expanded: list[str]
     datatype: str | None

@@ -59,6 +59,8 @@ class Document(Base):
     size: Mapped[int] = mapped_column(Integer, default=0)
     media_type: Mapped[str] = mapped_column(String(100))
     language: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    # Share of letters per language when a document mixes languages (ADR 0028).
+    languages: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     pages: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # registered | parsed | failed | unsupported | needs_ocr | too_large | removed
     state: Mapped[str] = mapped_column(String(20), default="registered")

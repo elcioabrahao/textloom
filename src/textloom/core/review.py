@@ -49,7 +49,11 @@ def lakeloom_name(label: str) -> str | None:
 def latest_job(s: Session, workspace_id: str) -> Job | None:
     return s.scalar(
         select(Job)
-        .where(Job.workspace_id == workspace_id, Job.status.in_(("succeeded", "partial")))
+        .where(
+            Job.workspace_id == workspace_id,
+            Job.kind == "extract",
+            Job.status.in_(("succeeded", "partial")),
+        )
         .order_by(Job.created_at.desc())
     )
 

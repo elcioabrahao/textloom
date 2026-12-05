@@ -34,6 +34,8 @@ class TextUnit(BaseModel):
     section_path: list[str] = Field(default_factory=list)
     start: int
     end: int
+    #: ISO 639-1 code of this unit's language (FR-DOC-04, ADR 0028); None when unknown.
+    language: str | None = None
 
 
 class ParsedDocument(BaseModel):
@@ -46,6 +48,8 @@ class ParsedDocument(BaseModel):
     pages: int | None
     language: str | None
     tables: int = 0
+    #: Share of letters per language, largest first (mixed-language documents; ADR 0028).
+    languages: dict[str, float] = Field(default_factory=dict[str, float])
 
 
 def media_type_for(uri: str) -> str:

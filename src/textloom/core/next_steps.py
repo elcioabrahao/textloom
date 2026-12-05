@@ -117,6 +117,24 @@ class SubmissionState(_M):
     candidates: int = 0
 
 
+class LanguageState(_M):
+    """What the guide knows about the corpus languages (G15, ADR 0028)."""
+
+    #: The user's answers, as workspace options; ``None`` = not asked yet.
+    multilingual: bool | None = None
+    detect_languages_first: bool | None = None
+    #: Parsed documents by detected main language.
+    documents_by_language: dict[str, int] = Field(default_factory=dict[str, int])
+    #: Usable documents whose language is not known yet (never parsed).
+    undetected_documents: int = 0
+    mixed_documents: int = 0
+    survey_job: str | None = None  # a running survey
+    #: Languages present without a language pack (read in fallback mode).
+    fallback_languages: list[str] = Field(default_factory=list[str])
+    #: Share of concepts with a label in each corpus language.
+    label_coverage: dict[str, float] = Field(default_factory=dict[str, float])
+
+
 class WorkspaceState(_M):
     id: str
     name: str
@@ -136,6 +154,7 @@ class WorkspaceState(_M):
     lakeloom_model: str | None = None
     release: str | None = None
     latest_release: str | None = None
+    languages: LanguageState = Field(default_factory=LanguageState)
 
     @property
     def current_job(self) -> JobState | None:
@@ -571,6 +590,13 @@ def detect_run(ws: WorkspaceState, _t: GuideThresholds) -> list[Step]:
         return []
     if needs_preview(ws) and ws.last_job is None:
         return []  # preview first (G10)
+    lg = ws.languages
+    if (
+        ws.last_job is None
+        and lg.detect_languages_first
+        and (lg.undetected_documents > 0 or lg.survey_job)
+    ):
+        return []  # the user asked to know the languages first (G15)
     return [
         Step(
             id="X1-run-extraction",
@@ -991,6 +1017,157 @@ def detect_g14(ws: WorkspaceState, t: GuideThresholds) -> list[Step]:
     return []
 
 
+def _language_names(codes: Sequence[str]) -> str:
+    return ", ".join(codes)
+
+
+def detect_g15(ws: WorkspaceState, t: GuideThresholds) -> list[Step]:
+    """G15 (ADR 0028): languages of the corpus.
+
+    - ask (tier 3): the user has not said whether the documents may be in several languages;
+    - survey (tier 3) / survey running (tier 2): the user wants the languages detected before
+      extracting and some documents were never read;
+    - labels (tier 4): a corpus language with at least ``g15_min_language_share`` (default 5 %)
+      of the documents, where fewer than ``g15_min_label_coverage`` (default 50 %) of the
+      ontology's concepts have a label in that language;
+    - fallback (tier 4, operator): languages present without a language pack.
+    """
+    if ws.ontology.status != "ok" or ws.corpus is None or ws.corpus.usable == 0:
+        return []
+    lg = ws.languages
+    steps: list[Step] = []
+    seen = dict(lg.documents_by_language)
+    if lg.multilingual is None:
+        steps.append(
+            Step(
+                id="G15-ask-languages",
+                signal="G15",
+                title="Ask which languages the documents are in",
+                why=(
+                    "Textloom reads every paragraph in its own language and uses the "
+                    "ontology's labels in that language. Ask the user: are the documents in "
+                    "more than one language, or not in English? If so, should Textloom detect "
+                    "the languages before extracting (a quick read, nothing extracted)? Record "
+                    "the answers with update_workspace."
+                ),
+                tier=3,
+                impact="high",
+                effort=1,
+                who="run",
+                reach=ws.corpus.usable,
+                tool="update_workspace",
+                args={
+                    "workspace": ws.name,
+                    "options": {"multilingual": True, "detect_languages_first": True},
+                },
+                evidence={"languages_seen": seen},
+            )
+        )
+    if lg.survey_job:
+        steps.append(
+            Step(
+                id="G15-survey-running",
+                signal="G15",
+                title="The language survey is running",
+                why="Workers are reading the documents to detect their languages.",
+                tier=2,
+                impact="medium",
+                effort=1,
+                who="run",
+                reach=lg.undetected_documents,
+                tool="get_job",
+                args={"job": lg.survey_job},
+            )
+        )
+    elif lg.detect_languages_first and lg.undetected_documents > 0:
+        steps.append(
+            Step(
+                id="G15-survey",
+                signal="G15",
+                title="Detect the languages of the documents",
+                why=(
+                    "You asked to know the languages before extracting. The survey reads each "
+                    "document and reports its languages, including documents that mix them; "
+                    "nothing is extracted."
+                ),
+                tier=3,
+                impact="high",
+                effort=1,
+                who="run",
+                reach=lg.undetected_documents,
+                tool="survey_languages",
+                args={"workspace": ws.name},
+                evidence={"undetected": lg.undetected_documents, "languages_seen": seen},
+            )
+        )
+    total = sum(seen.values())
+    if total:
+        frequent = [
+            lang
+            for lang, n in seen.items()
+            if lang != "unknown" and n / total >= t.g15_min_language_share
+        ]
+        weak = sorted(
+            lang for lang in frequent if lg.label_coverage.get(lang, 0.0) < t.g15_min_label_coverage
+        )
+        if weak:
+            in_lakeloom = ws.ontology.kind == "lakeloom"
+            steps.append(
+                Step(
+                    id="G15-labels",
+                    signal="G15",
+                    title=f"The ontology has few labels in {_language_names(weak)}",
+                    why=(
+                        "Terms and relationship words are matched with the labels in the "
+                        "text's language. Without them only the multilingual models find "
+                        "terms, and fewer facts are found. Adding labels in these languages "
+                        + (
+                            "in Lakeloom (as proposals) helps the most."
+                            if in_lakeloom
+                            else "at the ontology source helps the most."
+                        )
+                    ),
+                    tier=4,
+                    impact="medium",
+                    effort=2,
+                    who="review",
+                    reach=sum(seen[lang] for lang in weak),
+                    tool="lakeloom:get_next_steps" if in_lakeloom else None,
+                    args={"model": ws.ontology.model} if in_lakeloom else {},
+                    evidence={
+                        "documents": {lang: seen[lang] for lang in weak},
+                        "label_coverage": {lang: lg.label_coverage.get(lang, 0.0) for lang in weak},
+                    },
+                    actionable=in_lakeloom,
+                )
+            )
+    if lg.fallback_languages:
+        steps.append(
+            Step(
+                id="G15-fallback",
+                signal="G15",
+                title=(
+                    f"Documents in {_language_names(lg.fallback_languages)} are read without "
+                    "a language pack"
+                ),
+                why=(
+                    "They are read with language-neutral tools (sentences, labels, dates), "
+                    "without lemmas or pattern-based term suggestions. The operator can install "
+                    "a language pack for better results."
+                ),
+                tier=4,
+                impact="low",
+                effort=2,
+                who="operator",
+                reach=sum(seen.get(lang, 0) for lang in lg.fallback_languages) or 1,
+                tool=None,
+                evidence={"languages": lg.fallback_languages},
+                actionable=False,
+            )
+        )
+    return steps
+
+
 DETECTORS: tuple[Detector, ...] = (
     detect_g1,
     detect_g2,
@@ -1008,6 +1185,7 @@ DETECTORS: tuple[Detector, ...] = (
     detect_g12,
     detect_g13,
     detect_g14,
+    detect_g15,
 )
 
 

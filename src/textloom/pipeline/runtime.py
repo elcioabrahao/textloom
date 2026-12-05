@@ -90,6 +90,25 @@ class Context:
         own = class_thresholds(self.profile).get(iri or "")
         return own is None or score >= own
 
+    def unit_language(self, unit_index: int) -> str:
+        """The language of a text unit (its own, else the document's; ADR 0028)."""
+        units = self.doc.units
+        unit = units[unit_index] if 0 <= unit_index < len(units) else None
+        if unit is None or unit.index != unit_index:
+            unit = next((u for u in units if u.index == unit_index), None)
+        return (unit.language if unit is not None else None) or self.language
+
+    def sentence_language(self, index: int) -> str:
+        if 0 <= index < len(self.sentences):
+            return self.sentences[index].language
+        return self.language
+
+    def languages(self) -> list[str]:
+        """Languages of the document's units, the document's first."""
+        return list(
+            dict.fromkeys([self.language, *(self.unit_language(u.index) for u in self.doc.units)])
+        )
+
     def sentence_of(self, offset: int) -> Sentence | None:
         for s in self.sentences:
             if s.start <= offset < s.end:
@@ -243,10 +262,12 @@ class Pipeline:
         )
         pack = get_pack(ctx.language)
         ctx.stats["language_mode"] = "fallback" if pack.fallback else "pack"
-        if pack.fallback:
+        ctx.stats["languages"] = dict(doc.languages) or {ctx.language: 1.0}
+        fallback = [lang for lang in ctx.languages() if get_pack(lang).fallback]
+        ctx.stats["fallback_languages"] = fallback
+        for lang in fallback:
             ctx.notes.append(
-                f"no language pack for {ctx.language!r}: language-neutral fallback "
-                "(tokens and sentences only, FR-EXT-11)"
+                f"no language pack for {lang!r}: language-neutral fallback (FR-EXT-11, ADR 0028)"
             )
         for stage in self.stages:
             t0 = time.perf_counter()

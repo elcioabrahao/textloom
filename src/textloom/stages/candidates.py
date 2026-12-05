@@ -78,10 +78,12 @@ class CandidatesStage:
         known = {norm_label(p.text) for c in ctx.profile.body.concepts for p in c.patterns}
         known |= {p.lower for c in ctx.profile.body.concepts for p in c.patterns}
         concept_mentions = [m for m in ctx.mentions if m.iri]
-        # The text patterns are English; other packs opt in with ``candidate_patterns``.
-        patterns = get_pack(ctx.language).candidate_patterns
+        # The text patterns are English; other packs opt in with ``candidate_patterns``. Each
+        # sentence uses its own language's pack (ADR 0028).
+        any_patterns = any(get_pack(lang).candidate_patterns for lang in ctx.languages())
         out: list[Occurrence] = []
         for sent in ctx.sentences:
+            patterns = get_pack(sent.language).candidate_patterns
             in_sent = sorted(
                 (m for m in concept_mentions if m.sentence == sent.index), key=lambda m: m.start
             )
@@ -89,11 +91,11 @@ class CandidatesStage:
                 out += self._synonyms(ctx, sent, in_sent, known)
                 out += self._hearst(ctx, sent, in_sent, known)
             self._cooccurrence(ctx, sent, in_sent, out)
-        if patterns:
+        if any_patterns:
             out += self._noun_chunks(ctx, concept_mentions, known)
         out += self._unlinked(ctx, known)
         out += self._surface_forms(ctx, known)
-        if patterns:
+        if any_patterns:
             out = self._definitional(ctx, out)
         ctx.candidates = out
 
@@ -313,11 +315,13 @@ class CandidatesStage:
     ) -> list[Occurrence]:
         out: list[Occurrence] = []
         units = {u.index: u for u in ctx.doc.units}
-        pack = get_pack(ctx.language)
-        generic, unit_words = pack.generic_modifiers, pack.unit_words()
         for idx, sdoc in ctx.spacy_docs.items():
             if not sdoc.has_annotation("DEP"):
                 continue
+            pack = get_pack(ctx.unit_language(idx))
+            if not pack.candidate_patterns:
+                continue
+            generic, unit_words = pack.generic_modifiers, pack.unit_words()
             base = units[idx].start
             for chunk in sdoc.noun_chunks:
                 toks = [t for t in chunk if t.pos_ not in ("DET", "PRON", "NUM", "PUNCT")]

@@ -30,9 +30,34 @@ def get_workspace_row(session: Session, ref: str) -> Workspace:
     return ws
 
 
-def _pipeline_hash(services: Services, preset: str, overrides: dict[str, Any]) -> str:
+#: Workspace options (``update_workspace(options=...)``) and their allowed values.
+#: The first three change what the pipeline does and are part of the pipeline hash.
+WORKSPACE_OPTIONS: dict[str, tuple[Any, ...]] = {
+    "domain_range": ("strict", "soft"),  # ADR 0022
+    "adjudicate_pairs": ("candidates", "typed"),  # ADR 0024
+    "label_language": ("text", "english"),  # ADR 0028
+    "multilingual": (True, False),  # the user's answer to the guide's language question
+    "detect_languages_first": (True, False),  # survey languages before extracting
+}
+PIPELINE_OPTIONS = ("domain_range", "adjudicate_pairs", "label_language")
+
+
+def pipeline_options(overrides: dict[str, Any]) -> dict[str, Any]:
+    opts = overrides.get("options", {})
+    return {k: opts[k] for k in PIPELINE_OPTIONS if k in opts}
+
+
+def _pipeline_hash(
+    services: Services,
+    preset: str,
+    overrides: dict[str, Any],
+    options: dict[str, Any] | None = None,
+) -> str:
     cfg = get_preset(preset, adjudicator_configured=bool(services.settings.adjudicator_provider))
-    return cfg.config_hash({"thresholds": overrides.get("thresholds", {})})
+    payload: dict[str, Any] = {"thresholds": overrides.get("thresholds", {})}
+    if options:
+        payload["options"] = options
+    return cfg.config_hash(payload)
 
 
 async def create_workspace(
@@ -116,6 +141,7 @@ async def update_workspace(
     *,
     preset: str | None = None,
     overrides: dict[str, Any] | None = None,
+    options: dict[str, Any] | None = None,
     principal: str = "local",
 ) -> dict[str, Any]:
     recompile = False
@@ -134,8 +160,29 @@ async def update_workspace(
             new_overrides["ontology"] = merged.model_dump(mode="json")
             recompile = new_overrides != ws.overrides
             changes["overrides"] = overrides
+        if options is not None:
+            for key, value in options.items():
+                allowed = WORKSPACE_OPTIONS.get(key)
+                if allowed is None:
+                    raise ValidationError(
+                        f"unknown workspace option {key!r}",
+                        hint=f"Allowed options: {sorted(WORKSPACE_OPTIONS)}.",
+                    )
+                if value is not None and value not in allowed:
+                    raise ValidationError(
+                        f"option {key!r} cannot be {value!r}",
+                        hint=f"Use one of {list(allowed)}, or null to reset it.",
+                    )
+            merged_opts = {**new_overrides.get("options", {}), **options}
+            new_overrides["options"] = {k: v for k, v in merged_opts.items() if v is not None}
+            changes["options"] = options
         new_preset = preset or ws.preset
-        pipeline_hash = _pipeline_hash(services, new_preset, new_overrides.get("ontology", {}))
+        pipeline_hash = _pipeline_hash(
+            services,
+            new_preset,
+            new_overrides.get("ontology", {}),
+            pipeline_options(new_overrides),
+        )
         if pipeline_hash != ws.pipeline_hash:
             ws.pipeline_hash = pipeline_hash
             ws.pipeline_changed_at = utcnow()
@@ -164,6 +211,7 @@ def workspace_status(services: Services, ref: str) -> dict[str, Any]:
             "name": ws.name,
             "preset": ws.preset,
             "overrides": ws.overrides.get("ontology", {}),
+            "options": ws.overrides.get("options", {}),
             "corpus": {
                 "id": corpus.id,
                 "name": corpus.name,

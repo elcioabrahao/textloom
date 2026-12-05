@@ -7,7 +7,7 @@ quoted and marked as untrusted (FR-AGT-05).
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 import fsspec  # pyright: ignore[reportMissingTypeStubs]
 from mcp.server.mcpserver import MCPServer
@@ -43,7 +43,7 @@ EXTERNAL = ToolAnnotations(
 def latest_job(services: Services, workspace: str, finished: bool = True) -> Job | None:
     with services.db.session() as s:
         ws = get_workspace_row(s, workspace)
-        q = select(Job).where(Job.workspace_id == ws.id)
+        q = select(Job).where(Job.workspace_id == ws.id, Job.kind == "extract")
         if finished:
             q = q.where(Job.status.in_(("succeeded", "partial")))
         return s.scalar(q.order_by(Job.created_at.desc()))
@@ -98,8 +98,9 @@ def _short(iri: str) -> str:
 
 def report_markdown(job: Job) -> str:
     r = job.report or {}
+    title = "Language survey" if job.kind == "survey" else "Extraction job"
     lines = [
-        f"# Extraction job {job.id}",
+        f"# {title} {job.id}",
         "",
         f"- Status: **{job.status}**",
         f"- Preset: {job.preset}; profile {job.profile_hash[:12]}",
@@ -108,6 +109,18 @@ def report_markdown(job: Job) -> str:
         f"- Confidence: {r.get('facts_by_confidence', {})}",
         f"- CPU seconds: {r.get('cpu_seconds')}; LLM tokens: {r.get('llm_tokens') or 'none'}",
     ]
+    langs = cast(dict[str, Any], r.get("languages") or {})
+    if langs.get("documents_by_language"):
+        lines += ["", "## Languages", ""]
+        lines += [f"- {k}: {v} document(s)" for k, v in langs["documents_by_language"].items()]
+        if langs.get("mixed_documents_count"):
+            lines.append(
+                f"- Documents mixing languages: {langs['mixed_documents_count']} "
+                "(each paragraph is read in its own language)"
+            )
+        if langs.get("fallback_languages"):
+            fallback = ", ".join(langs["fallback_languages"])
+            lines.append(f"- Read without a language pack (fallback): {fallback}")
     if r.get("coverage_by_class"):
         lines += ["", "## Coverage by class", ""]
         lines += [f"- {_short(k)}: {v}" for k, v in list(r["coverage_by_class"].items())[:20]]
@@ -163,6 +176,43 @@ def register(server: MCPServer[Any], services: Services) -> None:
         md = (
             f"Started job **{job_id}** on {plan.estimate['documents']} document(s). Workers "
             "pick it up; check progress with get_job."
+        )
+        return ok(md, {"job": job_id, "confirmed": True}, hint_after(services, workspace))
+
+    @server.tool(
+        name="survey_languages",
+        title="Detect the languages of the documents",
+        description=(
+            "Read every document of the workspace's corpus and detect its languages (per "
+            "paragraph, so mixed-language documents are found), without extracting anything. "
+            "Use it before the first extraction when the user said the documents may be in "
+            "several languages or not in English. Two calls: without `confirm_token` it returns "
+            "a preview (documents, estimated CPU time) and a token; ask the user, then call "
+            "again with the token. Results: get_job (report.languages) and get_next_steps. "
+            "Side effects: reads the buckets; parses documents on workers."
+        ),
+        annotations=JOB,
+    )
+    @typed_errors
+    async def survey_languages(workspace: str, confirm_token: str | None = None) -> CallToolResult:
+        principal = require_scope("textloom:run")
+        plan = jobs.plan_job(services, workspace, kind="survey")
+        args = {"workspace": plan.workspace_id}
+        if confirm_token is None:
+            token = confirm.issue("survey_languages", args, plan.fingerprint())
+            e = plan.estimate
+            md = (
+                f"Preview: detect the languages of {e['documents']} document(s); about "
+                f"{e['estimated_cpu_seconds']} s of CPU; no models, no LLM, nothing extracted. "
+                "Ask the user, then call again with confirm_token."
+            )
+            return ok(md, {"preview": e, "confirm_token": token, "confirmed": False})
+        confirm.verify(confirm_token, "survey_languages", args, plan.fingerprint())
+        job_id = jobs.create_job(services, plan, principal.id)
+        md = (
+            f"Started language survey **{job_id}** on {plan.estimate['documents']} document(s). "
+            "Check progress with get_job; get_next_steps then explains what the languages mean "
+            "for the extraction."
         )
         return ok(md, {"job": job_id, "confirmed": True}, hint_after(services, workspace))
 

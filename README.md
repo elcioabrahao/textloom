@@ -142,10 +142,35 @@ Pipeline presets (`create_workspace`, `update_workspace`):
 | `recall` | Lower thresholds: more results and more candidates to review |
 | `balanced+adjudicator` | Balanced, with an optional LLM choosing among extractor options |
 
-Workspace options: `domain_range: soft` keeps model-proposed relations whose types do not fit
-the property's domain or range and sends them to review (ADR 0022);
-`adjudicate_pairs: typed` lets the adjudicator also ask about mention pairs no extractor
-linked, with ontology properties as the options (ADR 0024). Both are off by default.
+Workspace options (`update_workspace(options=...)`):
+
+| Option | Values | Effect |
+| --- | --- | --- |
+| `domain_range` | `strict` (default), `soft` | `soft` keeps model-proposed relations whose types do not fit the property's domain or range and sends them to review (ADR 0022) |
+| `adjudicate_pairs` | `candidates` (default), `typed` | `typed` lets the adjudicator also ask about mention pairs no extractor linked, with ontology properties as the options (ADR 0024) |
+| `label_language` | `english` (default), `text` | Names given to the zero-shot models: the ontology's English labels (measured best in every language), or its labels in the text's language (ADR 0028) |
+| `multilingual` | `true`, `false` | The user's answer to the guide's question: are the documents in several languages, or not in English? |
+| `detect_languages_first` | `true`, `false` | Run `survey_languages` before the first extraction |
+
+### Documents in many languages
+
+Textloom is not limited to English. Every paragraph is identified separately (py3langid, about
+90 languages), so a document can mix languages, and is read in its own language:
+
+- terms are matched with the ontology's labels in that language (untagged labels count for
+  every language; a term without a label in that language keeps all its labels);
+- the zero-shot models (multilingual GLiNER, multilingual embeddings) read text in any language
+  with the ontology's English class and property names, which measured better than names in
+  the text's language (`label_language: text` switches);
+- relation cue words come from the property's labels and alternative labels in that language;
+- dates use CLDR month names (any language Babel knows) and the `年月日` form; scripts written
+  without spaces (Chinese, Japanese, Thai...) are matched character by character.
+
+A language with a language pack (English is built in) also gets lemmas and pattern-based term
+suggestions. The guide asks at setup whether the documents are multilingual and whether to
+detect their languages first (`survey_languages`), then points at languages the ontology has
+few labels for (G15). Quality per language is measured on natively written text (see
+[Quality](#quality)).
 
 ## MCP reference
 
@@ -161,7 +186,7 @@ stated, ask for confirmation first).
 | `list_workspaces` | read | All workspaces with preset and ontology source |
 | `get_workspace` | read | Status of a workspace: documents, profile, previews, jobs, review, submissions |
 | `create_workspace` | write | A workspace from a corpus, an ontology source and a preset |
-| `update_workspace` | write | Change preset and overrides (thresholds, excluded classes, local synonyms, stop terms) |
+| `update_workspace` | write | Change preset, overrides (thresholds, excluded classes, local synonyms, stop terms) and options |
 | `load_ontology` | write | Load and compile an ontology; report on how well it can guide extraction |
 | `register_corpus` | write | Register URIs or prefixes inside the allowed buckets |
 | `refresh_corpus` | write | Detect added, changed and removed documents |
@@ -169,6 +194,7 @@ stated, ask for confirmation first).
 | `preview_extraction` | write | What would be found in a few documents or a passage (lexical, or the full pipeline on a worker after confirmation) |
 | `get_preview` | read | Status and result of a preview |
 | `start_extraction_job` | write | Run the pipeline over the corpus (two calls: preview, then confirm) |
+| `survey_languages` | write | Detect the languages of every document (per paragraph) before extracting (two calls) |
 | `get_job` | read | Job status, failures with reasons, and the report |
 | `cancel_job` | write | Cancel a queued or running job |
 | `list_facts` | read | Facts by status, class, property, confidence or document |
@@ -329,6 +355,7 @@ data is downloaded on first use and never committed.
 uv sync --extra eval
 uv run textloom bench text2kgbench --subset ci --systems rules,hybrid --runs 1
 uv run textloom bench format-loss --subset ci     # PDF/DOCX layouts against plain text
+uv run textloom bench redfm --subset ci           # ten languages, natively written text
 ```
 
 Results on the CI subset (203 sentences, 2026-12-05):
@@ -344,7 +371,12 @@ Results on the CI subset (203 sentences, 2026-12-05):
 The hybrid pipeline does not yet reach LLM-only F1. Most of the gap is relations that no
 extractor proposes; many DBpedia-WebNLG gold triples also break their own ontology's
 domain/range. The Text2KGBench-LettrIA revision, the release target, is pending. Rendering the
-sentences as PDF or DOCX costs at most 0.015 F1 (DOCX tables). Details:
+sentences as PDF or DOCX costs at most 0.015 F1 (DOCX tables).
+
+In other languages (RED^fm, natively written text; CI subset, F1): de 0.300, es 0.157,
+fr 0.128, zh 0.059, ar 0.038, it 0.020 (en 0.221 on the same benchmark); silver ru 0.146,
+uk 0.118, hi 0.042. That is 13-65 % of llm-only on the same passages (details in
+[results](docs/benchmarks/results/2026-12-05-ci-multilingual.md)). Details:
 [docs/benchmarks](docs/benchmarks/README.md) and
 [results](docs/benchmarks/results/).
 

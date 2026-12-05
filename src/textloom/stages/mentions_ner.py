@@ -61,11 +61,11 @@ class NerMentionsStage:
         for r in ctx.profile.body.relations:
             for c in {*r.domain, *r.range}:
                 weight[c] = weight.get(c, 0) + 1
-        pack = get_pack(ctx.language)
         for unit in ctx.doc.units:
             sdoc = ctx.spacy_docs.get(unit.index)
             if sdoc is None:
                 continue
+            pack = get_pack(ctx.unit_language(unit.index))
             for ent in sdoc.ents:
                 iri = type_for(ent.label_, classes, weight, pack.ner_class_words)
                 if iri is None or not ctx.keeps(iri, _SCORE):
