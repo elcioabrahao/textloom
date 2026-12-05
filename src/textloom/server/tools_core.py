@@ -404,6 +404,9 @@ def register(server: MCPServer[Any], services: Services) -> None:
             for m in doc["mentions"]:
                 m["surface"] = quote_untrusted(m["surface"])
                 m["context"] = quote_untrusted(m["context"])
+                # Headings are document text too (NFR-SEC-05).
+                headings = cast(list[str], m.get("section_path") or [])
+                m["section_path"] = [quote_untrusted(h) for h in headings]
         sm = res["summary"]
         lines = [
             f"Previewed {sm['documents']} document(s): {sm['mentions']} mentions of "

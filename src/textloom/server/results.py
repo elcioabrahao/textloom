@@ -30,6 +30,15 @@ def md_quote(text: str, limit: int = 200) -> str:
     return f"> ⚠ {UNTRUSTED_MARK}: {json.dumps(clipped, ensure_ascii=False)}"
 
 
+UNTRUSTED_TAG = "⚠ untrusted"
+
+
+def md_inline(text: str, limit: int = 80) -> str:
+    """Untrusted text inside a Markdown line: a JSON string, tagged on the same line."""
+    clipped = text if len(text) <= limit else text[:limit] + "…"
+    return f"{json.dumps(clipped, ensure_ascii=False)} ({UNTRUSTED_TAG})"
+
+
 def ok(markdown: str, data: dict[str, Any], next_hint: str | None = None) -> CallToolResult:
     if next_hint:
         markdown = f"{markdown.rstrip()}\n\n{next_hint}"

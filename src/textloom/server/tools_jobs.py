@@ -21,7 +21,7 @@ from textloom.errors import NotFoundError, ValidationError
 from textloom.outputs.rdf import facts_graph, to_jsonld, to_turtle
 from textloom.pipeline.model import Fact
 from textloom.server.auth import require_scope
-from textloom.server.results import md_quote, ok, quote_untrusted, typed_errors
+from textloom.server.results import md_inline, md_quote, ok, quote_untrusted, typed_errors
 from textloom.server.tools_guide import hint_after
 from textloom.state.models import FactRow, Job
 from textloom.state.models import Profile as ProfileRow
@@ -80,7 +80,16 @@ def _fact_view(f: Fact) -> dict[str, Any]:
     ]
     data["subject_label"] = quote_untrusted(f.subject_label)
     data["object_label"] = quote_untrusted(f.object_label)
+    if _text_literal(f):
+        data["object"] = quote_untrusted(f.object)
     return data
+
+
+def _text_literal(f: Fact) -> bool:
+    """Numbers and dates are normalised values; a text literal is document text."""
+    return f.object_is_literal and (
+        not f.datatype or f.datatype.endswith(("#string", "langString"))
+    )
 
 
 def _short(iri: str) -> str:
@@ -264,6 +273,8 @@ def register(server: MCPServer[Any], services: Services) -> None:
         lines = [f"{len(facts)} fact(s) from job {row.id}:"]
         for f in facts[:10]:
             obj = f.object if f.object_is_literal else _short(f.object)
+            if _text_literal(f):
+                obj = md_inline(f.object)
             extra = f" — {f.violated_rule}" if f.violated_rule else ""
             lines.append(
                 f"- [{f.status}] {_short(f.subject)} {_short(f.predicate)} {obj} "
