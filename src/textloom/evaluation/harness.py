@@ -22,13 +22,15 @@ import hashlib
 import re
 import statistics
 import time
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from textloom.config import LicencePolicy
-from textloom.evaluation.analysis import Analysis, analyse, analysis_markdown
+from textloom.evaluation.analysis import Analysis, analyse, analysis_markdown, relation_kinds
+from textloom.evaluation.funnel import STAGES, funnel
 from textloom.evaluation.metrics import OntologyScore, Triple, global_average, score_sentence
 from textloom.evaluation.text2kgbench import Item, Ontology, base_iri, iter_items, to_turtle
 from textloom.ontology.compiler import compile_profile
@@ -87,6 +89,8 @@ class SystemResult:
     served_by: dict[str, int] = field(default_factory=dict[str, int])
     model: str | None = None
     predictions: dict[str, list[Triple]] = field(default_factory=dict[str, list[Triple]])
+    # Pipeline systems only: the stage that lost each gold triple, by property kind and "all".
+    funnel: dict[str, Counter[str]] = field(default_factory=dict[str, Counter[str]])
 
     def summary(self) -> dict[str, Any]:
         g = global_average(self.per_ontology)
@@ -160,6 +164,7 @@ def run_pipeline_system(
         profile = profile_for(item.ontology)
         prefix = base_iri(item.ontology.id) + "prop/"
         labels = [c["label"] for c in item.ontology.concepts]
+        kinds = relation_kinds([item])
         score = OntologyScore(ontology=item.ontology.id, sentences=len(item.sentences))
         for sent in item.sentences:
             data = sent.text.encode("utf-8")
@@ -179,6 +184,11 @@ def run_pipeline_system(
                 if f.status != "rejected" and f.kind != "class_assertion"
             ]
             result.predictions[sent.id] = triples
+            for gold, stage in zip(
+                sent.triples, funnel(ctx, sent.triples, prefix, triples), strict=True
+            ):
+                for key in ("all", kinds.get(gold[1].replace("_", " "), "object")):
+                    result.funnel.setdefault(key, Counter())[stage] += 1
             score.scores.append(
                 score_sentence(
                     sent.triples, triples, sent.text, item.ontology.relation_labels, labels
@@ -250,6 +260,9 @@ class BenchmarkRunResult:
     predictions: dict[str, dict[str, list[Triple]]] = field(
         default_factory=dict[str, dict[str, list[Triple]]]
     )
+    funnels: dict[str, dict[str, Counter[str]]] = field(
+        default_factory=dict[str, dict[str, Counter[str]]]
+    )
 
     @property
     def focus(self) -> str | None:
@@ -286,6 +299,7 @@ def run_benchmark(
     results: dict[str, list[dict[str, Any]]] = {}
     analyses: dict[str, Analysis] = {}
     predictions: dict[str, dict[str, list[Triple]]] = {}
+    funnels: dict[str, dict[str, Counter[str]]] = {}
     for system in systems:
         needs_llm = system in ("llm-only", "hybrid+adjudicator")
         deterministic = not needs_llm
@@ -302,6 +316,8 @@ def run_benchmark(
             if system not in analyses:
                 analyses[system] = analyse(items, res.predictions)
                 predictions[system] = res.predictions
+                if res.funnel:
+                    funnels[system] = res.funnel
     commit = root.name if root.name != "data" else root.parent.name
     return BenchmarkRunResult(
         subset=subset,
@@ -309,6 +325,7 @@ def run_benchmark(
         runs=results,
         analyses=analyses,
         predictions=predictions,
+        funnels=funnels,
     )
 
 
@@ -359,4 +376,28 @@ def report_markdown(
     md = "\n".join(lines) + "\n"
     if res.analyses and res.focus:
         md += "\n" + analysis_markdown(res.analyses, focus=res.focus, samples=samples)
+    if res.funnels:
+        md += "\n" + funnel_markdown(res.funnels)
     return md
+
+
+def funnel_markdown(funnels: dict[str, dict[str, Counter[str]]]) -> str:
+    """Where pipeline systems lose gold triples, stage by stage (M3 item 2)."""
+    lines = [
+        "## Pipeline funnel",
+        "",
+        "The first stage that lost each gold triple (spans matched loosely, relations "
+        "exactly; see `evaluation/funnel.py`).",
+        "",
+        "| System | Kind | Gold | " + " | ".join(STAGES) + " |",
+        "| --- | --- | --- | " + " | ".join("---" for _ in STAGES) + " |",
+    ]
+    for system, by_kind in funnels.items():
+        for kind in ("all", "object", "datatype"):
+            c = by_kind.get(kind)
+            if not c:
+                continue
+            total = sum(c.values())
+            cells = " | ".join(f"{c.get(st, 0)} ({c.get(st, 0) / total:.0%})" for st in STAGES)
+            lines.append(f"| {system} | {kind} | {total} | {cells} |")
+    return "\n".join(lines) + "\n"

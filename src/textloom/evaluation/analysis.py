@@ -117,7 +117,8 @@ def _rel(label: str) -> str:
     return label.replace("_", " ").strip()
 
 
-def _kinds(items: Iterable[Item]) -> dict[str, str]:
+def relation_kinds(items: Iterable[Item]) -> dict[str, str]:
+    """Relation label (spaces, not underscores) -> ``object`` or ``datatype``."""
     kinds: dict[str, str] = {}
     for item in items:
         for r in item.ontology.relations:
@@ -155,7 +156,7 @@ def _key(t: Triple) -> tuple[str, str, str]:
 
 
 def analyse(items: Sequence[Item], predictions: Mapping[str, Sequence[Triple]]) -> Analysis:
-    kinds = _kinds(items)
+    kinds = relation_kinds(items)
     stats: dict[str, RelationStats] = {}
 
     def row(rel: str) -> RelationStats:

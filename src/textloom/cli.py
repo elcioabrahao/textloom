@@ -283,6 +283,9 @@ def bench(
                     "runs": result.runs,
                     "analysis": {k: a.as_dict() for k, a in result.analyses.items()},
                     "predictions": result.predictions,
+                    "funnel": {
+                        s: {k: dict(c) for k, c in f.items()} for s, f in result.funnels.items()
+                    },
                 },
                 indent=2,
                 sort_keys=True,

@@ -249,3 +249,7 @@ def test_fr_eval_03_benchmark_run_carries_relation_analysis(bench_root: Path) ->
     md = report_markdown(res, "0.0.0", [])
     assert "## Errors by relation type" in md
     assert "## Where `rules` loses" in md  # no hybrid in this run: the first system is the focus
+    # M3 item 2: the pipeline system has a funnel covering every gold triple; llm-only none.
+    assert set(res.funnels) == {"rules"}
+    assert sum(res.funnels["rules"]["all"].values()) == 4
+    assert "## Pipeline funnel" in md
