@@ -26,7 +26,8 @@ subset) while it already passes conformance, hallucination and cost.
    criterion's own fallback clause). F1 parity then becomes a post-0.1 goal.
 4. **Publishing.** Release 0.1 goes to PyPI (`textloom-kg`), GHCR (server, worker CPU
    multi-arch, worker GPU) and GitHub Pages (docs). Each publishing step is confirmed with
-   the owner when it happens.
+   the owner when it happens. *Amended 2026-12-05 by ADR 0027: no docs site; the
+   documentation is the README.*
 
 ## Consequences
 

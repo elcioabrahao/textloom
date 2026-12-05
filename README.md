@@ -4,22 +4,19 @@
 files and text in your buckets, guided by the semantic model you already curate, by talking
 to an AI assistant.**
 
-> **Status: M0 (foundation) done.** Parsing with offsets, ontology loading and compilation,
-> corpora, the guide (`get_next_steps`) and the MCP server work; extraction stages arrive in
-> M1 (see [REQUIREMENTS.md](REQUIREMENTS.md#13-milestones-and-acceptance-criteria) and
-> [docs/backlog](docs/backlog/)). "Textloom" is a working name.
+> **Status: M3 (release 0.1) in progress; nothing published yet.** Extraction, candidates,
+> the Lakeloom round trip, the guide, benchmarks and container images work. On the
+> Text2KGBench CI subset the hybrid pipeline does not yet reach LLM-only F1 (see
+> [Quality](#quality)). "Textloom" is a working name.
 
-## Quick start (M0)
+This README is the documentation. Design records live in `docs/` (see
+[Project records](#project-records)).
 
-```bash
-uv sync --extra nlp                       # Docling is needed for PDF and DOCX
-cp deploy/textloom.example.yaml textloom.yaml   # edit buckets and ontology sources
-TEXTLOOM_CONFIG_FILE=textloom.yaml TEXTLOOM_DATABASE_URL=sqlite:///textloom.db \
-  uv run textloom serve                   # MCP over stdio; add it to your assistant
-```
-
-Then ask the assistant to use the `start_here` prompt, or *"what should I do next?"*.
-Operators: see [docs/operator-guide.md](docs/operator-guide.md).
+- [Why Textloom](#why-textloom) · [How it works](#how-it-works) ·
+  [Quick start](#quick-start) · [The guided workflow](#the-guided-workflow) ·
+  [MCP reference](#mcp-reference) · [Running a server](#running-a-server) ·
+  [Configuration file](#configuration-file) · [Quality](#quality) ·
+  [Development](#development) · [Project records](#project-records)
 
 ## Why Textloom
 
@@ -33,15 +30,14 @@ organisation agreed on. Textloom turns this around:
 - **Every fact has evidence.** Each statement points to the document, page and exact passage
   it came from.
 - **LLMs are optional referees, not the source.** An LLM can settle low-confidence cases,
-  choosing only among options the extractors found.
+  choosing only among options the extractors and the ontology allow.
 - **Humans decide.** New terms, synonyms and relations become draft proposals in
   [Lakeloom](https://github.com/elcioabrahao/lakeloom), where only a human reviewer can
   approve them.
 - **A guide at every step.** Ask the assistant *"what should I do next?"*: Textloom tells you
-  where you are (setup, calibrate, extract, review, submit, maintain) and the next steps, in
-  plain language.
-- **Measured, not claimed.** Quality is reported on open benchmarks (Text2KGBench and its
-  LettrIA revision) against LLM-only extraction on the same harness.
+  where you are and the next steps, in plain language.
+- **Measured, not claimed.** Quality is reported on open benchmarks against LLM-only
+  extraction on the same harness, including where Textloom loses.
 
 ## How it works
 
@@ -65,18 +61,318 @@ flowchart LR
    as drafts; a reviewer approves them there.
 5. When documents or the ontology change, the guide tells you what to re-run.
 
-## Documentation
+Every capability is an MCP tool (and a CLI command); there is no UI. Text read from documents
+always comes back quoted and marked as untrusted data, never as instructions.
+
+## Quick start
+
+### Local, over stdio
+
+```bash
+uv sync --extra nlp --group models        # Docling (PDF, DOCX), spaCy, GLiNER
+uv run textloom models download           # pinned model revisions into TEXTLOOM_MODEL_CACHE
+cp deploy/textloom.example.yaml textloom.yaml   # edit buckets and ontology sources
+export TEXTLOOM_CONFIG_FILE=textloom.yaml TEXTLOOM_DATABASE_URL=sqlite:///textloom.db \
+       TEXTLOOM_MODEL_CACHE=~/.cache/textloom/models TEXTLOOM_CACHE_DIR=.cache
+uv run textloom db-upgrade
+uv run textloom worker &                  # runs previews, jobs and benchmark runs
+uv run textloom serve                     # MCP over stdio
+```
+
+Add the server to your assistant, for example in an MCP client configuration:
+
+```json
+{
+  "mcpServers": {
+    "textloom": {
+      "command": "uv",
+      "args": ["--directory", "/path/to/textloom", "run", "textloom", "serve"],
+      "env": { "TEXTLOOM_CONFIG_FILE": "/path/to/textloom.yaml",
+               "TEXTLOOM_DATABASE_URL": "sqlite:////path/to/textloom.db" }
+    }
+  }
+}
+```
+
+Then ask the assistant to use the `start_here` prompt, or *"what should I do next?"*.
+
+### Development stack (Docker Compose)
+
+`deploy/compose/docker-compose.yml` (ADR 0019) runs Postgres, an S3 store (SeaweedFS) seeded
+with the fixture corpus, Keycloak with the `textloom` dev realm, the server and a worker:
+
+```bash
+docker compose -f deploy/compose/docker-compose.yml up -d --build
+uv run pytest -m contract
+```
+
+| Service | Host address |
+| --- | --- |
+| MCP server | http://localhost:18000/mcp (`/healthz`, `/readyz`, `/metrics`) |
+| Keycloak | http://localhost:18080, realm `textloom` (agent `textloom-dev-agent`, user `curator`) |
+| S3 | http://localhost:18333, bucket `textloom-docs` |
+| Postgres | localhost:15432, database `textloom` |
+| Worker metrics | http://localhost:19464/metrics |
+
+All credentials in it are development values. To connect Lakeloom's dev stack, see
+[docs/lakeloom-integration.md](docs/lakeloom-integration.md) §4.
+
+## The guided workflow
+
+`get_next_steps` reads the state of a workspace and returns its stage, up to five ranked next
+steps (each with a tool and its arguments) and which deliverables are ready. It never writes.
+Tools that read buckets, cost time or money, or write outside Textloom take two calls: the
+first returns a preview and a `confirm_token`, the second (after the user agrees) acts.
+
+| Stage | What happens | Typical tools |
+| --- | --- | --- |
+| setup | Configure an ontology source and a corpus, create a workspace | `load_ontology`, `register_corpus`, `create_workspace` |
+| calibrate | Preview on a few documents; adjust thresholds, synonyms, stop terms | `preview_extraction`, `update_workspace` |
+| extract | Run the pipeline over the corpus as a background job | `start_extraction_job`, `get_job` |
+| review | Check facts with their evidence; mark vocabulary candidates | `list_facts`, `get_evidence`, `list_candidates`, `mark_candidates` |
+| submit | Send accepted candidates to Lakeloom as drafts | `submit_to_lakeloom`, `get_submissions` |
+| maintain | Re-run when documents or the ontology change; export facts | `refresh_corpus`, `export_results` |
+
+Pipeline presets (`create_workspace`, `update_workspace`):
+
+| Preset | What it runs |
+| --- | --- |
+| `precise` | Exact matches of ontology labels, then validation: few, safe results |
+| `balanced` (default) | Labels plus GLiNER for mentions and GLiNER-relex for relations |
+| `recall` | Lower thresholds: more results and more candidates to review |
+| `balanced+adjudicator` | Balanced, with an optional LLM choosing among extractor options |
+
+Workspace options: `domain_range: soft` keeps model-proposed relations whose types do not fit
+the property's domain or range and sends them to review (ADR 0022);
+`adjudicate_pairs: typed` lets the adjudicator also ask about mention pairs no extractor
+linked, with ontology properties as the options (ADR 0024). Both are off by default.
+
+## MCP reference
+
+### Tools
+
+`read` tools never change state; `write` tools change Textloom's local state (and, where
+stated, ask for confirmation first).
+
+| Tool | Kind | What it does |
+| --- | --- | --- |
+| `get_next_steps` | read | The guide: stage, ranked next steps with tool and arguments, deliverables |
+| `get_server_info` | read | Version, stages, models and licences, buckets, presets, ontology sources, providers |
+| `list_workspaces` | read | All workspaces with preset and ontology source |
+| `get_workspace` | read | Status of a workspace: documents, profile, previews, jobs, review, submissions |
+| `create_workspace` | write | A workspace from a corpus, an ontology source and a preset |
+| `update_workspace` | write | Change preset and overrides (thresholds, excluded classes, local synonyms, stop terms) |
+| `load_ontology` | write | Load and compile an ontology; report on how well it can guide extraction |
+| `register_corpus` | write | Register URIs or prefixes inside the allowed buckets |
+| `refresh_corpus` | write | Detect added, changed and removed documents |
+| `list_documents` | read | Documents of a corpus with their state |
+| `preview_extraction` | write | What would be found in a few documents or a passage (lexical, or the full pipeline on a worker after confirmation) |
+| `get_preview` | read | Status and result of a preview |
+| `start_extraction_job` | write | Run the pipeline over the corpus (two calls: preview, then confirm) |
+| `get_job` | read | Job status, failures with reasons, and the report |
+| `cancel_job` | write | Cancel a queued or running job |
+| `list_facts` | read | Facts by status, class, property, confidence or document |
+| `get_evidence` | read | The located, quoted passage behind a fact and why it was accepted, flagged or rejected |
+| `export_results` | write | Facts as Turtle or JSON-LD with PROV-O and Web Annotation, to a configured destination (two calls) |
+| `run_benchmark` | write | Queue a Text2KGBench run of one system (two calls) |
+| `compare_runs` | read | Two benchmark runs side by side |
+| `list_candidates` | read | New terms, synonyms, hierarchy and associations with support and marks |
+| `mark_candidates` | write | Record a human specialist's decisions (agents cannot mark) |
+| `submit_to_lakeloom` | write | Accepted candidates become draft proposals in Lakeloom (two calls; never approves) |
+| `get_submissions` | read | State of the Lakeloom proposals created from a workspace |
+
+### Prompts
+
+| Prompt | Use |
+| --- | --- |
+| `start_here` | What Textloom does; setup with the guide |
+| `extract_from_corpus` | Calibrate, run and follow a job, asking before each step |
+| `review_candidates` | Walk a specialist through candidates, one decision at a time |
+| `send_to_lakeloom` | Create draft proposals and explain what happens next in Lakeloom |
+| `explain_fact` | Why a fact was extracted, from which passage, and how it was validated |
+
+### Resources
+
+| URI | Content |
+| --- | --- |
+| `textloom://workspaces/{workspace_id}` | Workspace status (JSON) |
+| `textloom://workspaces/{workspace_id}/profile.json` | Compiled extraction profile and its quality report |
+| `textloom://workspaces/{workspace_id}/candidates.json` | Candidates with marks (document text quoted) |
+| `textloom://jobs/{job_id}/report.md` | Job report |
+| `textloom://jobs/{job_id}/facts.ttl` | Valid facts with provenance and evidence (Turtle) |
+
+## Running a server
+
+Operators decide what Textloom may read and where it may write. Agents only reference what
+is configured, by name: buckets, ontology sources, export destinations, Lakeloom and LLM
+providers are never URLs from an agent.
+
+### Install and run
+
+```bash
+uv sync                              # server only (no torch, no Docling)
+uv sync --extra nlp --group models   # worker: Docling, spaCy (+ en_core_web_sm), GLiNER, ...
+uv sync --extra cloud                # + s3fs, gcsfs, adlfs
+uv sync --extra postgres             # + pg8000 for TEXTLOOM_DATABASE_URL=postgresql+pg8000://...
+
+uv run textloom models download      # pinned model revisions into TEXTLOOM_MODEL_CACHE
+uv run textloom models list          # models, licences, allowed or blocked
+uv run textloom db-upgrade
+uv run textloom serve                     # stdio (local assistant)
+uv run textloom serve --transport http    # Streamable HTTP at /mcp, /healthz, /readyz, /metrics
+uv run textloom worker --metrics-port 9464   # previews, jobs, benchmark runs; Prometheus metrics
+```
+
+The server and workers share the state store; workers take jobs through leases, so several
+can run against PostgreSQL (SQLite mode is single-worker). `textloom serve` starts without
+torch or transformers.
+
+With `TEXTLOOM_ENV=production` models are never downloaded at run time: run
+`textloom models download` into the model cache volume first, or bake it into a derived
+image. Production HTTP requires OIDC.
+
+### Images
+
+Built from `deploy/Dockerfile` (ADR 0026); all run as uid 10001. Release builds carry an SBOM
+and provenance; CI scans every image.
+
+| Image | Target | Platforms | Notes |
+| --- | --- | --- | --- |
+| `textloom` | `server` | amd64, arm64 | No NLP dependencies; runs migrations, then `serve` on 8080 |
+| `textloom-worker:cpu` | `worker` | amd64, arm64 | CPU PyTorch (ADR 0020) |
+| `textloom-worker:gpu` | `worker-gpu` | amd64 | CUDA 13 PyTorch; needs an NVIDIA driver R580+ and the NVIDIA container toolkit |
+
+```bash
+docker build -f deploy/Dockerfile --target server -t textloom .
+docker buildx build -f deploy/Dockerfile --target worker --platform linux/amd64,linux/arm64 \
+    -t textloom-worker:cpu .
+docker buildx build -f deploy/Dockerfile --target worker-gpu --platform linux/amd64 \
+    -t textloom-worker:gpu .
+docker run --gpus all -v models:/models textloom-worker:gpu   # plus the settings below
+```
+
+Models are not in the images: mount a volume at `/models` and fill it with
+`textloom models download`.
+
+### Environment
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `TEXTLOOM_ENV` | `development` | `production` refuses HTTP without OIDC and runtime model downloads |
+| `TEXTLOOM_DATABASE_URL` | `sqlite:////data/textloom.db` | State store (SQLite or PostgreSQL) |
+| `TEXTLOOM_CONFIG_FILE` | `/config/textloom.yaml` | The [configuration file](#configuration-file) |
+| `TEXTLOOM_OIDC_ISSUER`, `TEXTLOOM_OIDC_AUDIENCE` | — | JWT validation for HTTP |
+| `TEXTLOOM_OIDC_JWKS_URL` | from discovery | JWKS URL when the issuer's public URL is not reachable from the server |
+| `TEXTLOOM_RESOURCE_URL` | — | Public URL of `/mcp` (RFC 9728 metadata); required with OIDC |
+| `TEXTLOOM_LAKELOOM_URL`, `TEXTLOOM_LAKELOOM_CLIENT_ID`, `TEXTLOOM_LAKELOOM_CLIENT_SECRET_FILE` | — | Lakeloom as agent principal |
+| `TEXTLOOM_STORE_TEXT` | `false` | Store derived text units (default: evidence passages only) |
+| `TEXTLOOM_CACHE_DIR` | `/data/cache` | Git checkouts of ontology releases |
+| `TEXTLOOM_MAX_DOC_MB`, `TEXTLOOM_MAX_PAGES` | `100`, `2000` | Per-document limits |
+| `TEXTLOOM_GUIDE_MAX_STEPS` | `5` | Default `limit` of `get_next_steps` |
+| `TEXTLOOM_MODEL_CACHE` | `/models` | Hugging Face model cache (pinned revisions) |
+| `TEXTLOOM_DEVICE` | `cpu` | Torch device for GLiNER and the embedding model: `cpu`, `cuda` or `auto` (the GPU image's default) |
+| `TEXTLOOM_ADJUDICATOR_PROVIDER` | unset | `jev` (TypeSafe Jev) or `openrouter`: the optional adjudicator |
+| `TEXTLOOM_LLM_PROVIDER` | `openrouter` | Generative provider (OpenAI-compatible API) for the `llm-only` baseline |
+| `TEXTLOOM_LLM_MODEL` | `deepseek/deepseek-v4-flash` | Generative model |
+| `TEXTLOOM_LLM_BASE_URL` | `https://openrouter.ai/api/v1` | Any OpenAI-compatible endpoint |
+| `TEXTLOOM_JEV_MODEL`, `TEXTLOOM_JEV_BASE_URL` | `~typesafe/jev-latest`, `https://openrouter.ai/api` | Jev through OpenRouter (or `jev-latest` at `https://api.typesafe.ai` with `TYPESAFE_API_KEY`) |
+| `TEXTLOOM_BENCHMARK_DATA` | `benchmarks/data` | Where benchmark data is downloaded |
+| `OPENROUTER_API_KEY` / `OPENROUTER_API_KEY_FILE` | — | Key for OpenRouter |
+| `TYPESAFE_API_KEY` / `TYPESAFE_API_KEY_FILE` | — | Optional direct key for TypeSafe |
+
+Secrets come from the environment or `*_FILE`; they are never logged or returned by tools.
+
+### Observability, languages, audit
+
+- **Metrics**: the server's `/metrics` has state gauges (`textloom_jobs`,
+  `textloom_job_documents`, `textloom_previews` by status); each worker's `/metrics` has
+  counters per stage (`textloom_stage_seconds_total`, `textloom_stage_documents_total`) and
+  for documents, facts by status, rejections by rule, candidate occurrences, LLM tokens and
+  previews. Scrape every worker.
+- **Languages** (ADR 0017): English is built in. Other languages are Python packages
+  registered under the `textloom.languages` entry point (example: `packs/textloom-lang-pt`).
+  Documents in a language without a pack are processed in fallback mode and listed in the
+  job report.
+- **Audit**: every write, job, submission and export is recorded in the `audit_log` table and
+  as a JSON line on the `textloom.audit` logger.
+
+## Configuration file
+
+`TEXTLOOM_CONFIG_FILE` points to a YAML file; start from
+[`deploy/textloom.example.yaml`](deploy/textloom.example.yaml). Sections:
+
+- `buckets`: allowed prefixes. A URI is allowed only if, after normalisation (`..`, symlinks for
+  `file://`), it is inside one of them. Credentials: `storage_options`
+  maps an fsspec option to the *name* of an environment variable.
+- `ontology_sources`: `file` (a trusted local file), `git` (repository + tag; checked out
+  into the cache; `tag_pattern` selects release tags) or `lakeloom` (model slug; read through
+  Lakeloom's MCP resources).
+- `lakeloom`: endpoint, token URL and the mapping of Lakeloom tool and resource names.
+- `licences`: allowed licences (permissive by default); `opt_in` enables others and flags
+  them in `get_server_info`. A model whose licence is not allowed is never loaded.
+- `parsing`: `native` PDF pipeline (no models, the default) or `standard` (layout model,
+  ADR 0006).
+- `exports`: allowed export destinations (`name`, `uri`) for `export_results`.
+- `default_preset`: the preset the guide proposes for new workspaces (default `balanced`).
+- `guide`: thresholds of guide signals (G3, G9, G11, G12, G13, G14; see
+  `src/textloom/core/next_steps.py`).
+- `scope_groups`: IdP groups to Textloom scopes (`textloom:read`, `run`, `review`, `submit`,
+  `admin`). Marking candidates needs a human principal.
+
+## Quality
+
+Textloom is measured on Text2KGBench (DBpedia-WebNLG and Wikidata-TekGen test sets) with a
+re-implementation of its metric, against an LLM-only baseline in the same harness. Benchmark
+data is downloaded on first use and never committed.
+
+```bash
+uv sync --extra eval
+uv run textloom bench text2kgbench --subset ci --systems rules,hybrid --runs 1
+uv run textloom bench format-loss --subset ci     # PDF/DOCX layouts against plain text
+```
+
+Results on the CI subset (203 sentences, 2026-12-05):
+
+| System | F1 | Notes |
+| --- | --- | --- |
+| `rules` | 0.060 | spaCy and ontology labels only |
+| `hybrid` (balanced preset) | 0.111 | Strict domain/range; the default |
+| `hybrid-soft` | 0.209 | `domain_range: soft`; out-of-domain facts go to review |
+| `hybrid-soft` + typed adjudicator (Jev) | 0.200 | Best recall (0.247); US$0.22 per 1,000 sentences |
+| `llm-only` (DeepSeek V4 Flash) | 0.420 | US$0.05 per 1,000 sentences; output not typed or validated |
+
+The hybrid pipeline does not yet reach LLM-only F1. Most of the gap is relations that no
+extractor proposes; many DBpedia-WebNLG gold triples also break their own ontology's
+domain/range. The Text2KGBench-LettrIA revision, the release target, is pending. Rendering the
+sentences as PDF or DOCX costs at most 0.015 F1 (DOCX tables). Details:
+[docs/benchmarks](docs/benchmarks/README.md) and
+[results](docs/benchmarks/results/).
+
+## Development
+
+```bash
+uv sync --all-extras
+uv run ruff check . && uv run ruff format --check .
+uv run pyright
+uv run pytest                 # unit tests, including the security suite
+uv run pytest -m models       # tests that load NLP models (cached)
+uv run pytest -m contract     # needs the compose stack
+```
+
+Conventions: Python 3.12, uv, ruff, pyright strict, Conventional Commits with DCO sign-off,
+requirement IDs in test names, an ADR for every ambiguity. See [CLAUDE.md](CLAUDE.md).
+
+## Project records
 
 | If you want to… | Read |
-|-----------------|------|
-| Know exactly what will be built | [REQUIREMENTS.md](REQUIREMENTS.md) |
-| Work on the code with Claude Code | [CLAUDE.md](CLAUDE.md) |
-| Understand why it is a separate project | [ADR 0002](docs/decisions/0002-separate-project-from-lakeloom.md) |
-| See the licence rules for models and data | [ADR 0003](docs/decisions/0003-model-and-data-licence-policy.md) |
-| See how the step-by-step guide works | [ADR 0004](docs/decisions/0004-guided-workflow.md) |
-| Connect it to Lakeloom | [docs/lakeloom-integration.md](docs/lakeloom-integration.md) |
-| See how quality is measured | [docs/benchmarks/README.md](docs/benchmarks/README.md) |
-| Configure and run a server | [docs/operator-guide.md](docs/operator-guide.md) |
+| --- | --- |
+| Know exactly what is built | [REQUIREMENTS.md](REQUIREMENTS.md) |
+| See why a decision was made | [docs/decisions](docs/decisions/) (ADRs) |
+| Connect it to Lakeloom (the contract) | [docs/lakeloom-integration.md](docs/lakeloom-integration.md) |
+| See how quality is measured, and the results | [docs/benchmarks](docs/benchmarks/README.md) |
+| See milestone plans and deferred work | [docs/backlog](docs/backlog/) |
+| Check third-party licences | [THIRD_PARTY.md](THIRD_PARTY.md) |
+| Report a vulnerability | [SECURITY.md](SECURITY.md) |
 
 ## Credits and license
 

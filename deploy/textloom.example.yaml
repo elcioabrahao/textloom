@@ -1,4 +1,4 @@
-# Textloom operator configuration (TEXTLOOM_CONFIG_FILE). See docs/operator-guide.md.
+# Textloom operator configuration (TEXTLOOM_CONFIG_FILE). See README.md, section "Configuration file".
 # ${VAR} is expanded from the environment for paths and URLs; never put secrets here.
 
 buckets:                       # FR-DOC-02: agents can only reference URIs inside these

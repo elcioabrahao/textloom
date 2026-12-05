@@ -220,7 +220,7 @@ def load_file_config(path: Path) -> FileConfig:
     if not isinstance(raw, dict):
         raise ValidationError(
             f"configuration file {path} is not a mapping",
-            hint="Fix the YAML file; see docs/operator-guide.md for the format.",
+            hint="Fix the YAML file; the README section 'Configuration file' describes the format.",
         )
     raw = _expand_env(raw)
     try:
@@ -228,7 +228,7 @@ def load_file_config(path: Path) -> FileConfig:
     except ValueError as exc:
         raise ValidationError(
             f"invalid configuration file {path}: {exc}",
-            hint="Fix the YAML file; see docs/operator-guide.md for the format.",
+            hint="Fix the YAML file; the README section 'Configuration file' describes the format.",
         ) from exc
 
 

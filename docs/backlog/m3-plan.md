@@ -22,7 +22,7 @@ configuration is evaluated against that.
 | Images | `deploy/Dockerfile` server and worker targets, non-root, CPU-only PyTorch on Linux, worker 5.2 GB (ADR 0020). No GPU target, no SBOM, no multi-arch build, no image scan in CI | NFR-DEP-01 and NFR-SEC-09 are part done |
 | Security tests | Allowlist, prompt-injection quoting and licence blocks are tested in places (`test_allowlist`, `test_mcp_server`, `test_cli_and_registry`); no single NFR-TST-06 suite, no oversized-file test | Collect them and fill the gaps |
 | Format-loss test | Described in `docs/benchmarks/README.md`; not built | New `textloom bench format-loss` |
-| Docs | `docs/operator-guide.md`, ADRs and backlog only; no site | New docs site |
+| Docs | `docs/operator-guide.md`, ADRs and backlog only; no site | README as the documentation (ADR 0027; no site) |
 
 ## Work items (in order)
 
@@ -35,9 +35,9 @@ configuration is evaluated against that.
 | 5 | **Format-loss test**: `textloom bench format-loss` renders the CI sentences to PDF and DOCX (one/two columns, headers and footers, tables) and reports the F1 drop against TXT | FR-EVAL-04 |
 | 6 | **Security test suite** (`tests/unit/test_security.py`): URIs outside the allowlist, injection passages come back quoted in every tool that returns document text, oversized files, licence-blocked models, secrets never in tool output or logs | NFR-TST-06, NFR-SEC-05, -08 |
 | 7 | **Container images**: `textloom-worker:gpu` (CUDA, amd64) target; multi-arch CPU worker (amd64, arm64); SBOM attached (BuildKit `--sbom`); image scan in CI | NFR-DEP-01, NFR-SEC-09 |
-| 8 | **Docs site** (MkDocs Material, MIT): quick start with compose, the guided workflow, tool reference generated from the MCP schemas, operator guide, Lakeloom integration, benchmarks and ADRs; built in CI | §13 M3 |
+| 8 | **Documentation in the README** (owner decision, ADR 0027; replaces the MkDocs site): quick start with compose, the guided workflow, MCP reference, operator guide, Lakeloom integration, benchmarks and ADRs linked | §13 M3, NFR-OSS-05 |
 | 9 | Deferred from M2: guide signal "your proposals were applied in Lakeloom → reload the ontology"; OpenTelemetry traces; candidate quality (wrong synonym targets, generic nouns, injected text as terms) | FR-GDE-05, NFR-OPS-01, FR-CAN-01/-02 |
-| 10 | **Release 0.1**: full benchmark run, `docs/benchmarks/results/0.1.0.md` with configuration, model revisions and licences; CHANGELOG; tag `v0.1.0`; PyPI `textloom-kg`; images on GHCR; docs site published. Every publishing step is confirmed with the owner first | §13 M3, ADR 0009 |
+| 10 | **Release 0.1**: full benchmark run, `docs/benchmarks/results/0.1.0.md` with configuration, model revisions and licences; CHANGELOG; tag `v0.1.0`; PyPI `textloom-kg`; images on GHCR (no docs site, ADR 0027). Every publishing step is confirmed with the owner first | §13 M3, ADR 0009 |
 
 Items 1–3 are the critical path and the main risk: the M1 gap is large, and a zero-shot
 pipeline may not reach llm-only F1. Items 5–8 do not depend on them and can be done while
@@ -51,8 +51,8 @@ benchmark runs go.
 2. **Criterion:** if hybrid F1 stays below llm-only, publishing the per-relation-type loss
    report and the adjudicator evaluation meets the gate.
 3. **Baseline:** DeepSeek V4 Flash through OpenRouter, as in M1.
-4. **Publishing:** PyPI `textloom-kg`, GHCR images, GitHub Pages docs; each step confirmed
-   with the owner when it happens.
+4. **Publishing:** PyPI `textloom-kg`, GHCR images; each step confirmed with the owner when it
+   happens. (GitHub Pages docs dropped on 2026-12-05: documentation is the README, ADR 0027.)
 
 ## Progress
 
@@ -68,4 +68,5 @@ benchmark runs go.
 | 5 | **Done (2026-12-05); `docs/benchmarks/results/2026-12-05-ci-format-loss.md`.** ADR 0025: `textloom bench format-loss` renders each ontology's CI sentences as one document (title, paragraphs of three) in `txt` and PDF/DOCX `1col`, `2col`, `headers`, `table`; parses with the normal parse stage; attributes facts back to benchmark sentences through every piece of evidence; scores with the per-sentence metric. Every layout keeps every sentence whole; columns and DOCX headers cost nothing. Hybrid ΔF1: PDF table −0.002, **DOCX table −0.014** (Docling exports it as one Markdown unit and spaCy segments sentences across cells); hybrid-soft DOCX table −0.015. PDF running headers/footers reach the body text with the native pipeline (a few facts read in them). Follow-ups: per-cell sentence segmentation in tables; PDF furniture removal. Found on the way: a fact stated in two sentences is one fact with two pieces of evidence, so attribution uses every piece. |
 | 6 | **Done (2026-12-05).** `tests/unit/test_security.py` (16 tests, end to end through the MCP tools): URIs outside the allowlist refused by `register_corpus` (other schemes, traversal, encoded traversal, symlink out of the bucket) and `preview_extraction`; export destinations and ontology sources are names, never URLs (NFR-SEC-06); a prompt-injection document run through a job, then every tool, templated resource and prompt swept: document text only inside quote wrappers and tagged Markdown lines; an oversized file is classified from its listed size and never read, the job processes the rest; a licence-blocked model is never downloaded or loaded and its job reports `licence_blocked`; secrets (Lakeloom client secret, OpenRouter key file) never in tool output, resources, errors or logs; every write audited with its principal and without document text. **Fixed (found by the sweep):** document headings (`section_path`) in `preview_extraction` were unquoted; candidate labels in the `list_candidates` Markdown were unquoted; the `candidates.json` resource returned labels and passages raw (the exported file stays raw, FR-OUT-02); text literals in fact views and `list_facts` lines are now quoted. New helper `md_inline` (JSON string tagged `⚠ untrusted` on the same line). |
 | 7 | **Done (2026-12-05).** ADR 0026. `deploy/Dockerfile` targets `server`, `worker` (CPU, amd64 + arm64 from the locked CPU wheels) and `worker-gpu` (amd64: the worker environment with torch/torchvision swapped for PyPI's CUDA 13 build, pinned by hash in `deploy/gpu-torch.txt` against the lock's other pins); all uid 10001. New setting `TEXTLOOM_DEVICE` (`cpu` default, `cuda`, `auto`): GLiNER and the embedding model load on it; the GPU image sets `auto`. CI job `images`: build, non-root and TC-12 checks, Trivy 0.77.0 scan (fixed CRITICAL/HIGH fail; `.trivyignore` for accepted findings), CycloneDX SBOM artifact; arm64 and GPU builds on `main` only. `release-images.yml` pushes to GHCR with SBOM and provenance attestations, only on a `v*` tag (owner's step, item 10) or by hand. Verified locally: GPU image builds (7.4 GB), torch `2.15.0+cu132`, `uv pip check` clean. Not run locally: the workflows themselves (first run on GitHub) and the Trivy scan. |
+| 8 | **Done (2026-12-05).** Owner decision: no docs site, documentation only in the README (ADR 0027; NFR-OSS-05, ADR 0021 and item 10 amended). `README.md` rewritten: status, quick start (stdio and compose), guided workflow and presets, MCP reference (24 tools, 5 prompts, 5 resources), running a server (install, images, environment, metrics, languages, audit), configuration file, quality results, development. `docs/operator-guide.md` merged in and removed; `docs/` keeps ADRs, benchmarks, the Lakeloom contract and backlog. `tests/unit/test_readme.py` fails if the MCP reference and the server's tools, prompts or resource templates differ. |
 
