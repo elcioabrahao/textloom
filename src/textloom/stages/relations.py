@@ -39,6 +39,17 @@ def relation_label(label: str) -> str:
     return " ".join(re.sub(r"([a-z])([A-Z])", r"\1 \2", label).replace("_", " ").lower().split())
 
 
+def relex_class_labels(
+    labels: dict[str, list[str]], constrained: set[str], limit: int = 25
+) -> list[str]:
+    """At most ``limit`` class labels for GLiNER-relex's prompt: labels of classes that are a
+    domain or range come first (they decide which relations survive), then the others, both
+    alphabetically; the result is sorted so the prompt is deterministic."""
+    first = sorted(k for k, iris in labels.items() if set(iris) & constrained)
+    rest = sorted(k for k in labels if k not in set(first))
+    return sorted((first + rest)[:limit])
+
+
 class RelationsStage:
     name: ClassVar[str] = "relations"
     models: ClassVar[tuple[str, ...]] = ()
@@ -179,7 +190,9 @@ class RelationsStage:
             props.setdefault(relation_label(v.label), v.iri)
         value_props = {v.iri: v for v in ctx.profile.body.values}
         rel_by_iri = {r.iri: r for r in ctx.profile.body.relations}
-        class_labels = sorted(labels)[:25]
+        constrained = {c for r in ctx.profile.body.relations for c in (*r.domain, *r.range)}
+        constrained |= {c for v in ctx.profile.body.values for c in v.domain}
+        class_labels = relex_class_labels(labels, constrained)
         entity_labels = class_labels + (sorted(_LITERAL_LABELS) if value_props else [])
         if not ctx.sentences or not props:
             return

@@ -125,3 +125,15 @@ def test_fr_ext_05_bad_literal_stays_rejected_in_soft_mode() -> None:
     fact = next(f for f in ctx.facts if f.predicate == iri("Aging.months"))
     assert fact.status == "rejected"
     assert fact.violated_rule == f"datatype:{iri('Aging.months')}"
+
+
+def test_fr_ext_04_relex_class_labels_prefer_domain_and_range_classes() -> None:
+    from textloom.stages.relations import relex_class_labels
+
+    labels = {f"A{i:02d}": [f"urn:c:A{i:02d}"] for i in range(30)}
+    labels["Zebra"] = ["urn:c:Zebra"]  # alphabetically last, but a range
+    chosen = relex_class_labels(labels, {"urn:c:Zebra", "urn:c:A29"}, limit=25)
+    assert len(chosen) == 25
+    assert "Zebra" in chosen
+    assert "A29" in chosen
+    assert chosen == sorted(chosen)  # deterministic order for the model prompt
