@@ -20,7 +20,7 @@ from typing import Any, ClassVar, Protocol
 
 from textloom.config import LicencePolicy
 from textloom.documents import ParsedDocument
-from textloom.errors import NotFoundError, UpstreamUnavailableError
+from textloom.errors import NotFoundError, UpstreamUnavailableError, ValidationError
 from textloom.languages import get_pack
 from textloom.models_registry import ModelEntry, require_model
 from textloom.ontology.profile import Profile
@@ -35,6 +35,22 @@ class RelationCandidate:
     score: float
     extractor: str
     sentence: int
+
+
+DOMAIN_RANGE_MODES = ("strict", "soft")
+
+
+def domain_range_mode(options: dict[str, Any]) -> str:
+    """``strict`` (default): facts outside a property's domain or range are rejected
+    (FR-EXT-04). ``soft`` (opt-in, ADR 0022): relations proposed by a model are kept and their
+    facts go to review, never ``valid``, with the rule named."""
+    mode = str(options.get("domain_range", "strict"))
+    if mode not in DOMAIN_RANGE_MODES:
+        raise ValidationError(
+            f"unknown domain_range mode {mode!r}",
+            hint=f"Use one of {list(DOMAIN_RANGE_MODES)}; 'strict' is the default.",
+        )
+    return mode
 
 
 @dataclass

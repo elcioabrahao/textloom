@@ -13,7 +13,9 @@
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
+from datetime import date
 from typing import Any, ClassVar
 
 from textloom.pipeline.model import (
@@ -25,7 +27,7 @@ from textloom.pipeline.model import (
     evidence_for,
     fact_id,
 )
-from textloom.pipeline.runtime import Context, ModelLoader, RelationCandidate
+from textloom.pipeline.runtime import Context, ModelLoader, RelationCandidate, domain_range_mode
 from textloom.stages.linking import noisy_or
 
 RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
@@ -40,7 +42,15 @@ def _ev(ctx: Context, start: int, end: int, page: int | None) -> Evidence:
     return evidence_for(ctx.doc.text, ctx.doc.uri, ctx.doc.sha256, page, start, end)
 
 
+def _year(value: Any) -> bool:
+    if isinstance(value, str):
+        return bool(re.fullmatch(r"[12]\d{3}", value.strip()))
+    return _is_number(value) and float(value).is_integer() and 1000 <= float(value) <= 2999
+
+
 def _literal_datatype(value: Any, declared: str | None) -> str:
+    if declared and declared.endswith(("#date", "#dateTime")) and _year(value):
+        return XSD + "gYear"  # "established in 2001": the date at year precision
     if declared:
         return declared
     if isinstance(value, float):
@@ -48,7 +58,49 @@ def _literal_datatype(value: Any, declared: str | None) -> str:
     return XSD + "string"
 
 
+_ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}")
+_NUMERIC = ("integer", "int", "long", "nonNegativeInteger", "decimal", "double", "float")
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def _numeric_text(value: Any) -> bool:
+    try:
+        float(str(value).replace(",", ""))
+    except ValueError:
+        return False
+    return True
+
+
+def _literal_ok(value: Any, datatype: str) -> bool:
+    """Whether ``value`` can be written as ``datatype`` (FR-EXT-05): a bare day number is not
+    a date, a fraction is not a year."""
+    if datatype.endswith(("#date", "#dateTime")):
+        return isinstance(value, date) or bool(_ISO_DATE.match(str(value)))
+    if datatype.endswith("#gYear"):
+        if isinstance(value, date) or _ISO_DATE.match(str(value)):
+            return True
+        if _is_number(value):
+            return float(value).is_integer()
+        return bool(re.fullmatch(r"-?\d{1,4}", str(value).strip()))
+    if datatype.endswith(_NUMERIC):
+        return _is_number(value) or _numeric_text(value)
+    return True
+
+
 def _literal_text(value: Any, datatype: str) -> str:
+    """The lexical form of ``value`` for ``datatype``: ``1988``, not ``1988.0``, for a year."""
+    if datatype.endswith("#gYear"):
+        if isinstance(value, date):
+            return str(value.year)
+        if _ISO_DATE.match(str(value)):
+            return str(value)[:4]
+        if _is_number(value) and float(value).is_integer():
+            return str(int(value))
+    if isinstance(value, date):
+        return value.isoformat()
     if isinstance(value, float) and datatype.endswith(
         ("integer", "int", "long", "nonNegativeInteger")
     ):
@@ -83,6 +135,7 @@ class ValidationStage:
     def __init__(self, loader: ModelLoader, options: dict[str, Any]) -> None:
         self.loader = loader
         self.options = options
+        self.soft = domain_range_mode(options) == "soft"
 
     # ---------------------------------------------------------------- assembly
 
@@ -143,6 +196,13 @@ class ValidationStage:
                 )
             )
         ctx.facts = facts
+        bad = {k for k, d in drafts.items() if d.kw.get("bad_literal")}
+        for f in ctx.facts:  # FR-EXT-05: the value cannot be written as the declared datatype
+            if (
+                f.kind == "datatype_property"
+                and (f.subject, f.predicate, f"{f.object}^^{f.datatype}") in bad
+            ):
+                f.status, f.violated_rule = "rejected", f"datatype:{f.predicate}"
         self._validate(ctx)
 
     def _add_relation(
@@ -162,6 +222,7 @@ class ValidationStage:
         if isinstance(rc.object, ValueMention):
             dt = _literal_datatype(rc.object.value, self._declared_datatype(ctx, rc.predicate))
             text = _literal_text(rc.object.value, dt)
+            bad_literal = not _literal_ok(rc.object.value, dt)
             key = (subj, rc.predicate, f"{text}^^{dt}")
             d = drafts.setdefault(
                 key,
@@ -175,6 +236,7 @@ class ValidationStage:
                     object_is_literal=True,
                     datatype=dt,
                     sentence=rc.sentence,
+                    bad_literal=bad_literal,
                 ),
             )
         else:
@@ -220,18 +282,34 @@ class ValidationStage:
         def reject(f: Fact, rule: str) -> None:
             f.status, f.violated_rule = "rejected", rule
 
+        def out_of_bounds(f: Fact, rule: str) -> None:
+            """FR-EXT-04: rejected; in soft mode (ADR 0022) kept for review, never valid."""
+            if self.soft:
+                f.status, f.violated_rule = "needs_review", rule
+            else:
+                reject(f, rule)
+
         for f in ctx.facts:
+            if f.status == "rejected":  # already rejected with its own rule
+                continue
             if f.kind == "object_property" and f.predicate in rels:
                 r = rels[f.predicate]
                 if r.domain and not types[f.subject] & set(r.domain_expanded):
-                    reject(f, f"domain:{r.iri}")
+                    out_of_bounds(f, f"domain:{r.iri}")
                 elif r.range and not types[f.object] & set(r.range_expanded):
-                    reject(f, f"range:{r.iri}")
+                    out_of_bounds(f, f"range:{r.iri}")
             elif f.kind == "datatype_property" and f.predicate in vals:
                 v = vals[f.predicate]
                 if v.domain and not types[f.subject] & set(v.domain_expanded):
-                    reject(f, f"domain:{v.iri}")
-                elif v.datatype and f.datatype and v.datatype != f.datatype:
+                    out_of_bounds(f, f"domain:{v.iri}")
+                elif (
+                    v.datatype
+                    and f.datatype
+                    and v.datatype != f.datatype
+                    and not (
+                        v.datatype.endswith(("#date", "#dateTime")) and f.datatype == XSD + "gYear"
+                    )
+                ):
                     reject(f, f"datatype:{v.iri}")
         self._cardinality(ctx, types)
         self._disjoint(ctx)

@@ -253,3 +253,36 @@ def test_fr_eval_03_benchmark_run_carries_relation_analysis(bench_root: Path) ->
     assert set(res.funnels) == {"rules"}
     assert sum(res.funnels["rules"]["all"].values()) == 4
     assert "## Pipeline funnel" in md
+
+
+def test_adr_0022_hybrid_soft_system_is_balanced_with_soft_domain_range() -> None:
+    from textloom.evaluation.harness import SYSTEMS, system_spec
+
+    assert "hybrid-soft" in SYSTEMS
+    soft, strict = system_spec("hybrid-soft"), system_spec("hybrid")
+    assert soft["options"]["domain_range"] == "soft"
+    assert "domain_range" not in strict["options"]
+    assert soft["stages"] == strict["stages"]
+
+
+def test_fr_eval_03_dates_are_written_whole_not_as_the_day() -> None:
+    from types import SimpleNamespace
+
+    from textloom.evaluation.harness import _surface_object  # pyright: ignore[reportPrivateUsage]
+
+    xsd = "http://www.w3.org/2001/XMLSchema#"
+    date = SimpleNamespace(
+        object_is_literal=True,
+        object_label="18 November 1923",
+        object="1923-11-18",
+        datatype=xsd + "date",
+    )
+    assert _surface_object(date) == "1923-11-18"
+    year = SimpleNamespace(
+        object_is_literal=True, object_label="in 1962", object="1962", datatype=xsd + "gYear"
+    )
+    assert _surface_object(year) == "1962"
+    number = SimpleNamespace(
+        object_is_literal=True, object_label="546 metres", object="546", datatype=xsd + "decimal"
+    )
+    assert _surface_object(number) == "546"

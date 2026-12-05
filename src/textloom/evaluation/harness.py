@@ -40,7 +40,7 @@ from textloom.pipeline.presets import PRESETS
 from textloom.pipeline.runtime import ModelLoader, Pipeline
 from textloom.stages.parse_text import parse_text
 
-SYSTEMS = ("rules", "hybrid", "hybrid+adjudicator", "llm-only")
+SYSTEMS = ("rules", "hybrid", "hybrid-soft", "hybrid+adjudicator", "llm-only")
 # USD per million tokens (input, output) when the API does not report the cost itself.
 # TypeSafe Jev: $0.042 per million input tokens, output free (docs.typesafe.ai/models,
 # read 2026-11-29). OpenRouter reports the cost of each call (usage.cost).
@@ -64,17 +64,26 @@ _RULES = {
 def system_spec(system: str) -> dict[str, Any]:
     if system == "rules":
         return _RULES
-    preset = {"hybrid": "balanced", "hybrid+adjudicator": "balanced+adjudicator"}[system]
+    preset = {
+        "hybrid": "balanced",
+        "hybrid-soft": "balanced",
+        "hybrid+adjudicator": "balanced+adjudicator",
+    }[system]
     p = PRESETS[preset]
     # Candidates do not affect extraction metrics: leave them out so runs stay comparable.
     stages = [s for s in p.stages if s != "candidates"]
-    return {"stages": stages, "thresholds": p.thresholds, "options": dict(p.options)}
+    options = dict(p.options)
+    if system == "hybrid-soft":  # ADR 0022: out-of-domain model relations kept for review
+        options["domain_range"] = "soft"
+    return {"stages": stages, "thresholds": p.thresholds, "options": options}
 
 
 def config_hash(system: str) -> str:
     """Matches ``PipelineConfig.config_hash()`` for preset-based systems (guide signal G14)."""
     if system in ("hybrid", "hybrid+adjudicator"):
         return PRESETS["balanced" if system == "hybrid" else "balanced+adjudicator"].config_hash()
+    if system == "hybrid-soft":
+        return PRESETS["balanced"].config_hash({"options": {"domain_range": "soft"}})
     return hashlib.sha256(f"{system}:{sorted(_RULES.items())}".encode()).hexdigest()
 
 
@@ -91,6 +100,9 @@ class SystemResult:
     predictions: dict[str, list[Triple]] = field(default_factory=dict[str, list[Triple]])
     # Pipeline systems only: the stage that lost each gold triple, by property kind and "all".
     funnel: dict[str, Counter[str]] = field(default_factory=dict[str, Counter[str]])
+    # Pipeline systems: predicted triples whose fact breaks domain/range (soft mode only).
+    out_of_bounds: int = 0
+    predicted_total: int = 0
 
     def summary(self) -> dict[str, Any]:
         g = global_average(self.per_ontology)
@@ -112,13 +124,23 @@ class SystemResult:
             "llm_usd_per_1000": round(usd / max(n, 1) * 1000, 4) if usd is not None else None,
             "model": self.model,
             "served_by": dict(self.served_by),
+            "domain_range_violations": (
+                round(self.out_of_bounds / self.predicted_total, 4)
+                if self.predicted_total and self.system != "llm-only"
+                else (0.0 if self.system != "llm-only" else None)
+            ),
         }
 
 
 _UNIT_TAIL = re.compile(r"^\s*([-+]?[\d.,/ ]+\d)\b.*$")
 
 
+_WHOLE_LITERALS = ("#date", "#dateTime", "#gYear", "#gYearMonth")
+
+
 def _surface_object(fact: Any) -> str:
+    if fact.object_is_literal and str(fact.datatype or "").endswith(_WHOLE_LITERALS):
+        return str(fact.object)  # the normalised date, not the first number of the text
     if fact.object_is_literal:
         text = fact.object_label.strip().strip('"')
         m = _UNIT_TAIL.match(text)
@@ -178,11 +200,15 @@ def run_pipeline_system(
             t0 = time.perf_counter()
             ctx = pipe.run(doc, profile, base_iri(item.ontology.id) + "entity/")
             result.seconds.append(time.perf_counter() - t0)
+            kept = [f for f in ctx.facts if f.status != "rejected" and f.kind != "class_assertion"]
             triples = [
                 (f.subject_label, f.predicate.removeprefix(prefix), _surface_object(f))
-                for f in ctx.facts
-                if f.status != "rejected" and f.kind != "class_assertion"
+                for f in kept
             ]
+            result.predicted_total += len(kept)
+            result.out_of_bounds += sum(
+                1 for f in kept if (f.violated_rule or "").startswith(("domain:", "range:"))
+            )
             result.predictions[sent.id] = triples
             for gold, stage in zip(
                 sent.triples, funnel(ctx, sent.triples, prefix, triples), strict=True
@@ -345,21 +371,28 @@ def report_markdown(
         "include network latency for the systems that call a hosted model. LLM cost is the "
         "cost OpenRouter reports per call (`usage.cost`), or the provider's published price "
         "(Jev: US$0.042 per million input tokens, output free).",
+        "- Conformance is Text2KGBench's (the relation is in the ontology). Domain/range "
+        "violations: share of a pipeline system's triples whose fact breaks the property's "
+        "domain or range (only `hybrid-soft` keeps such facts, as `needs_review`; ADR 0022); "
+        "llm-only output carries no types, so it is not measured.",
         "- `llm-only` uses a strict JSON schema; the Jev adjudicator returns typed answers "
         "(a Noul gate plus a Choice over the extractors' candidates).",
         "",
-        "| System | P | R | F1 | F1 stdev (runs) | Conformance | Subj. halluc. | Obj. halluc. "
-        "| Seconds / 1000 sent. | p95 s / sent. | LLM $ / 1000 sent. |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| System | P | R | F1 | F1 stdev (runs) | Conformance | Domain/range viol. "
+        "| Subj. halluc. | Obj. halluc. | Seconds / 1000 sent. | p95 s / sent. "
+        "| LLM $ / 1000 sent. |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for system in SYSTEMS:
         if system not in t:
             continue
         r = t[system]
         usd = "—" if r["llm_usd_per_1000"] is None else f"{r['llm_usd_per_1000']:.4f}"
+        dr = r.get("domain_range_violations")
+        drs = "not measured" if dr is None else f"{dr:.3f}"
         lines.append(
             f"| {system} | {r['p']:.3f} | {r['r']:.3f} | {r['f1']:.3f} | "
-            f"{r['f1_stdev']:.3f} ({r['runs']}) | {r['oc']:.3f} | {r['sh']:.3f} | "
+            f"{r['f1_stdev']:.3f} ({r['runs']}) | {r['oc']:.3f} | {drs} | {r['sh']:.3f} | "
             f"{r['oh']:.3f} | {r['cpu_seconds_per_1000']} | {r['p95_seconds']} | {usd} |"
         )
     llm = sorted(

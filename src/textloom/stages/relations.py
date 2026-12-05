@@ -22,7 +22,7 @@ from collections import defaultdict
 from typing import Any, ClassVar
 
 from textloom.pipeline.model import Mention, ValueMention, mention_id, trim_span
-from textloom.pipeline.runtime import Context, ModelLoader, RelationCandidate
+from textloom.pipeline.runtime import Context, ModelLoader, RelationCandidate, domain_range_mode
 from textloom.stages.mentions_gliner import gliner_labels, load_gliner
 from textloom.stages.values import convert
 
@@ -50,6 +50,7 @@ class RelationsStage:
     def __init__(self, loader: ModelLoader, options: dict[str, Any]) -> None:
         self.loader = loader
         self.options = options
+        self.soft = domain_range_mode(options) == "soft"
 
     def run(self, ctx: Context) -> None:
         extractors = self.options.get("relation_extractors", ["rules", "relex"])
@@ -64,6 +65,12 @@ class RelationsStage:
     @staticmethod
     def _fits(classes: set[str], allowed: list[str]) -> bool:
         return not allowed or bool(classes & set(allowed))
+
+    def allows(self, classes: set[str], allowed: list[str], extractor: str) -> bool:
+        """Domain/range gate. In soft mode (ADR 0022) a relation a model proposed passes even
+        when the types do not fit; validation then sends its fact to review. The cue rules
+        stay strict: they use the types to choose the direction."""
+        return self._fits(classes, allowed) or (self.soft and extractor != "rules")
 
     # ---------------------------------------------------------------- rules
 
@@ -202,7 +209,9 @@ class RelationsStage:
                     if not isinstance(tail, ValueMention):
                         continue
                     value = convert(tail, vp.unit) if tail.kind == "number" else tail.value
-                    if value is None or not self._fits(head.types(ancestors), vp.domain_expanded):
+                    if value is None or not self.allows(
+                        head.types(ancestors), vp.domain_expanded, "relex"
+                    ):
                         continue
                     bound = tail.model_copy(update={"value": value, "unit": vp.unit})
                     ctx.relations.append(
@@ -221,8 +230,8 @@ class RelationsStage:
                 if not rel.range and literal_tail:
                     # No declared range: a literal tail ("publication date": 2010) is allowed.
                     value = self._align(ctx, sent, r["tail"], labels, as_value=True)
-                    if isinstance(value, ValueMention) and self._fits(
-                        head.types(ancestors), rel.domain_expanded
+                    if isinstance(value, ValueMention) and self.allows(
+                        head.types(ancestors), rel.domain_expanded, "relex"
                     ):
                         ctx.relations.append(
                             RelationCandidate(
@@ -238,8 +247,8 @@ class RelationsStage:
                 tail = self._align(ctx, sent, r["tail"], labels, as_value=False)
                 if not isinstance(tail, Mention) or tail.id == head.id:
                     continue
-                if self._fits(head.types(ancestors), rel.domain_expanded) and self._fits(
-                    tail.types(ancestors), rel.range_expanded
+                if self.allows(head.types(ancestors), rel.domain_expanded, "relex") and self.allows(
+                    tail.types(ancestors), rel.range_expanded, "relex"
                 ):
                     ctx.relations.append(
                         RelationCandidate(
