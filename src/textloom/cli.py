@@ -168,11 +168,11 @@ def models_download(
         snapshot_download,  # pyright: ignore[reportUnknownVariableType]
     )
 
-    from textloom.models_registry import REGISTRY, require_model
+    from textloom.models_registry import all_entries, require_model
 
     settings = Settings()
     policy = settings.file_config.licences
-    wanted = keys or [e.key for e in REGISTRY if policy.is_allowed(e.licence)]
+    wanted = keys or [e.key for e in all_entries() if policy.is_allowed(e.licence)]
     for key in wanted:
         try:
             entry = require_model(key, policy)

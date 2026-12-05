@@ -80,6 +80,9 @@ validation = "textloom.stages.validation:ValidationStage"
 adjudicator = "textloom.stages.adjudicator:AdjudicatorStage"
 candidates = "textloom.stages.candidates:CandidatesStage"
 
+[project.entry-points."textloom.languages"]
+en = "textloom.languages.english:ENGLISH"
+
 [tool.uv]
 default-groups = ["dev", "models"]
 

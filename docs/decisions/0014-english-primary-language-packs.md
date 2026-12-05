@@ -27,7 +27,7 @@ extension system, not for Portuguese.
   lexical matching on lower-cased labels only; no values in local formats; the job report
   lists the documents processed in fallback mode.
 - The Portuguese pieces added in M1 move out of the core into an example `pt` pack (CC BY-SA
-  model opt-in, as in ADR 0011). Until then they stay, marked for removal.
+  model opt-in, as in ADR 0011). Done in M2: see [0017](0017-language-pack-interface.md).
 
 ## Consequences
 

@@ -19,6 +19,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from textloom.languages import articles_pattern
+
 Extractor = Literal["lexical", "lexical_lemma", "gliner", "relex", "rules", "values", "llm"]
 LinkMethod = Literal["exact", "lemma", "fuzzy", "embedding", "type"]
 FactKind = Literal["class_assertion", "object_property", "datatype_property"]
@@ -144,13 +146,10 @@ def entity_iri(namespace: str, text: str) -> str:
     return f"{namespace.rstrip('/')}/{slug}"
 
 
-_LEADING_ARTICLE = re.compile(r"^(?:the|a|an|o|os|as|um|uma)\s+", re.IGNORECASE)
-
-
 def trim_span(text: str, start: int, end: int) -> tuple[int, int]:
     """Drop a leading article and surrounding whitespace/punctuation from an entity span."""
     segment = text[start:end]
-    m = _LEADING_ARTICLE.match(segment)
+    m = articles_pattern().match(segment)
     if m and len(segment) > m.end():
         start += m.end()
     while start < end and text[start] in " \t\n\"'(":

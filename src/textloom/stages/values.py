@@ -13,78 +13,51 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from datetime import date
 from fractions import Fraction
 from typing import Any, ClassVar
 
+from textloom.languages import all_units, get_pack
 from textloom.ontology.profile import ValueExtractor
 from textloom.pipeline.model import Mention, ValueMention
 from textloom.pipeline.runtime import Context, ModelLoader, RelationCandidate
 
 XSD = "http://www.w3.org/2001/XMLSchema#"
 _NUM = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:\s+\d+/\d+)?|\d+/\d+"
-_UNITS: dict[str, tuple[str, float]] = {
-    # surface -> (canonical unit, factor to canonical)
-    "inches": ("inch", 1.0),
-    "inch": ("inch", 1.0),
-    "in": ("inch", 1.0),
-    '"': ("inch", 1.0),
-    "″": ("inch", 1.0),
-    "polegadas": ("inch", 1.0),
-    "polegada": ("inch", 1.0),
-    "mm": ("inch", 1 / 25.4),
-    "millimetres": ("inch", 1 / 25.4),
-    "millimeters": ("inch", 1 / 25.4),
-    "milímetros": ("inch", 1 / 25.4),
-    "cm": ("inch", 1 / 2.54),
-    "centimetres": ("inch", 1 / 2.54),
-    "centimeters": ("inch", 1 / 2.54),
-    "months": ("month", 1.0),
-    "month": ("month", 1.0),
-    "meses": ("month", 1.0),
-    "mês": ("month", 1.0),
-    "years": ("month", 12.0),
-    "year": ("month", 12.0),
-    "anos": ("month", 12.0),
-    "minutes": ("minute", 1.0),
-    "minute": ("minute", 1.0),
-    "min": ("minute", 1.0),
-    "minutos": ("minute", 1.0),
-    "hours": ("minute", 60.0),
-    "hour": ("minute", 60.0),
-    "horas": ("minute", 60.0),
-    "cigars": ("cigars", 1.0),
-    "charutos": ("cigars", 1.0),
-    "percent": ("percent", 1.0),
-    "%": ("percent", 1.0),
-}
-_UNIT_RE = "|".join(sorted((re.escape(u) for u in _UNITS), key=len, reverse=True))
-_NUMBER = re.compile(rf"(?<![\w.])({_NUM})(?:\s*({_UNIT_RE})(?![\w]))?", re.IGNORECASE)
-_MONTHS = {
-    m: i
-    for i, m in enumerate(
-        [
-            "january",
-            "february",
-            "march",
-            "april",
-            "may",
-            "june",
-            "july",
-            "august",
-            "september",
-            "october",
-            "november",
-            "december",
-        ],
-        1,
-    )
-}
-_DATE_PATTERNS = [
-    re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b"),
-    re.compile(r"\b(\d{1,2})\s+(" + "|".join(_MONTHS) + r")\s+(\d{4})\b", re.IGNORECASE),
-    re.compile(r"\b(" + "|".join(_MONTHS) + r")\s+(\d{1,2}),?\s+(\d{4})\b", re.IGNORECASE),
-]
+
+
+@dataclass(frozen=True)
+class _Patterns:
+    """Number/unit and date patterns built from a language pack's unit words and months."""
+
+    number: re.Pattern[str]
+    dates: tuple[re.Pattern[str], ...]
+    months: dict[str, int]
+
+
+_PATTERNS: dict[tuple[str, int], _Patterns] = {}
+
+
+def _patterns(language: str | None) -> _Patterns:
+    pack = get_pack(language)
+    key = (pack.code, id(pack))
+    if key not in _PATTERNS:
+        units = "|".join(sorted((re.escape(u) for u in pack.all_units()), key=len, reverse=True))
+        months = dict(pack.months)
+        dates = [re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")]
+        if months:
+            names = "|".join(sorted(months, key=len, reverse=True))
+            dates += [
+                re.compile(rf"\b(\d{{1,2}})\s+({names})\s+(\d{{4}})\b", re.IGNORECASE),
+                re.compile(rf"\b({names})\s+(\d{{1,2}}),?\s+(\d{{4}})\b", re.IGNORECASE),
+            ]
+        _PATTERNS[key] = _Patterns(
+            number=re.compile(rf"(?<![\w.])({_NUM})(?:\s*({units})(?![\w]))?", re.IGNORECASE),
+            dates=tuple(dates),
+            months=months,
+        )
+    return _PATTERNS[key]
 
 
 def canonical_unit(unit: str | None) -> str | None:
@@ -118,19 +91,23 @@ def label_words(v: ValueExtractor) -> list[str]:
     return [w for w in words if w.removesuffix("es").removesuffix("s") not in unit] or words
 
 
-def find_values(text: str, offset: int, sentence: int) -> list[ValueMention]:
+def find_values(
+    text: str, offset: int, sentence: int, language: str | None = None
+) -> list[ValueMention]:
+    """Numbers (with the pack's unit words) and dates (with its month names)."""
+    pats = _patterns(language)
     out: list[ValueMention] = []
     taken: list[tuple[int, int]] = []
-    for pattern in _DATE_PATTERNS:
+    for i, pattern in enumerate(pats.dates):
         for m in pattern.finditer(text):
             g = m.groups()
             try:
-                if pattern is _DATE_PATTERNS[0]:
+                if i == 0:
                     d = date(int(g[0]), int(g[1]), int(g[2]))
-                elif pattern is _DATE_PATTERNS[1]:
-                    d = date(int(g[2]), _MONTHS[g[1].lower()], int(g[0]))
+                elif i == 1:
+                    d = date(int(g[2]), pats.months[g[1].lower()], int(g[0]))
                 else:
-                    d = date(int(g[2]), _MONTHS[g[0].lower()], int(g[1]))
+                    d = date(int(g[2]), pats.months[g[0].lower()], int(g[1]))
             except ValueError:
                 continue
             taken.append((m.start(), m.end()))
@@ -146,7 +123,7 @@ def find_values(text: str, offset: int, sentence: int) -> list[ValueMention]:
                     kind="date",
                 )
             )
-    for m in _NUMBER.finditer(text):
+    for m in pats.number.finditer(text):
         if any(a <= m.start() < b for a, b in taken):
             continue
         try:
@@ -169,11 +146,12 @@ def find_values(text: str, offset: int, sentence: int) -> list[ValueMention]:
     return sorted(out, key=lambda v: v.start)
 
 
-def _is_literal(text: str) -> bool:
+def _is_literal(text: str, language: str | None = None) -> bool:
+    pats = _patterns(language)
     t = text.strip()
-    if any(p.fullmatch(t) for p in _DATE_PATTERNS):
+    if any(p.fullmatch(t) for p in pats.dates):
         return True
-    m = _NUMBER.fullmatch(t)
+    m = pats.number.fullmatch(t)
     return m is not None
 
 
@@ -184,7 +162,7 @@ def convert(value: ValueMention, target_unit: str | None) -> float | str | None:
     target = canonical_unit(target_unit)
     if value.unit is None:
         return float(value.value)
-    canon, factor = _UNITS.get(value.unit, (value.unit, 1.0))
+    canon, factor = all_units().get(value.unit, (value.unit, 1.0))
     if target is None or target == canon:
         return round(float(value.value) * factor, 6)
     return None
@@ -246,13 +224,13 @@ class ValuesStage:
         ctx.mentions = [
             m
             for m in ctx.mentions
-            if not (m.extractor == "gliner" and m.iri is None and _is_literal(m.text))
+            if not (m.extractor == "gliner" and m.iri is None and _is_literal(m.text, ctx.language))
         ]
         props = ctx.profile.body.values
         ancestors = {c.iri: c.ancestors for c in ctx.profile.body.concepts}
         for sent in ctx.sentences:
             text = ctx.doc.text[sent.start : sent.end]
-            values = find_values(text, sent.start, sent.index)
+            values = find_values(text, sent.start, sent.index, ctx.language)
             ctx.values.extend(values)
             mentions = [
                 m for m in ctx.mentions if m.sentence == sent.index and (m.iri or m.entity_class)
@@ -288,7 +266,7 @@ class ValuesStage:
         unit_match = (
             value.unit is not None
             and target is not None
-            and (canonical_unit(_UNITS.get(value.unit, (value.unit, 1.0))[0]) == target)
+            and (canonical_unit(all_units().get(value.unit, (value.unit, 1.0))[0]) == target)
         )
         if not (cue or unit_match):
             return None

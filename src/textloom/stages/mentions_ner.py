@@ -1,66 +1,34 @@
 """Rule-based entity mentions from spaCy NER (the ``rules`` baseline; FR-EVAL-02 b).
 
 spaCy's entity labels (PERSON, ORG, GPE, ...) are typed with an ontology class whose label
-contains one of a few words per spaCy label ("person", "human", "organisation", "city", ...).
+contains one of a few words per spaCy label, from the language pack ("person", "human",
+"organisation", "city", ...).
 Transparent and cheap; no learned model beyond the spaCy pipeline. Dates and numbers are left
 to the ``values`` stage.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any, ClassVar
 
+from textloom.languages import ENGLISH, get_pack
 from textloom.pipeline.model import Mention, mention_id, trim_span
 from textloom.pipeline.runtime import Context, ModelLoader
 
-WORDS: dict[str, tuple[str, ...]] = {
-    "PERSON": (
-        "person",
-        "human",
-        "people",
-        "artist",
-        "writer",
-        "player",
-        "actor",
-        "politician",
-        "astronaut",
-        "scientist",
-        "leader",
-        "character",
-    ),
-    "ORG": (
-        "organisation",
-        "organization",
-        "company",
-        "team",
-        "club",
-        "university",
-        "party",
-        "band",
-        "airline",
-        "publisher",
-        "school",
-        "institution",
-    ),
-    "GPE": ("country", "city", "place", "location", "state", "region", "settlement", "town"),
-    "LOC": ("place", "location", "region", "mountain", "river", "lake", "continent"),
-    "FAC": ("building", "airport", "monument", "facility", "stadium", "bridge"),
-    "NORP": ("ethnic group", "nationality", "religion", "language"),
-    "WORK_OF_ART": ("film", "book", "work", "song", "album", "painting", "written work"),
-    "EVENT": ("event", "war", "battle", "election", "competition"),
-    "PRODUCT": ("product", "automobile", "vehicle", "car", "aircraft", "ship", "software"),
-    "LANGUAGE": ("language",),
-}
-
 
 def type_for(
-    label: str, classes: list[tuple[str, str]], weight: dict[str, int] | None = None
+    label: str,
+    classes: list[tuple[str, str]],
+    weight: dict[str, int] | None = None,
+    class_words: Mapping[str, tuple[str, ...]] | None = None,
 ) -> str | None:
     """The class for a spaCy label: among classes whose label contains one of the label's
     words, the one taking part in most relations (the ontology's central class), then the
-    earliest word."""
+    earliest word. ``class_words`` comes from the language pack (English by default)."""
     found: list[tuple[int, int, str]] = []
-    for rank, word in enumerate(WORDS.get(label, ())):
+    table = ENGLISH.ner_class_words if class_words is None else class_words
+    for rank, word in enumerate(table.get(label, ())):
         for cls_label, iri in classes:
             words = cls_label.replace("_", " ").split()
             if word == cls_label or word in words:
@@ -91,12 +59,13 @@ class NerMentionsStage:
         for r in ctx.profile.body.relations:
             for c in {*r.domain, *r.range}:
                 weight[c] = weight.get(c, 0) + 1
+        pack = get_pack(ctx.language)
         for unit in ctx.doc.units:
             sdoc = ctx.spacy_docs.get(unit.index)
             if sdoc is None:
                 continue
             for ent in sdoc.ents:
-                iri = type_for(ent.label_, classes, weight)
+                iri = type_for(ent.label_, classes, weight, pack.ner_class_words)
                 if iri is None:
                     continue
                 start, end = trim_span(

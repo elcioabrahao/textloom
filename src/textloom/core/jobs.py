@@ -409,6 +409,7 @@ def process(services: Services, item_id: int, cache: PipelineCache) -> None:
         jd.stats = {
             "pages": doc.pages,
             "language": doc.language,
+            "language_mode": ctx.stats.get("language_mode", "pack"),
             "mentions": len(ctx.mentions),
             "facts": dict(statuses),
             "timings": {k: round(v, 4) for k, v in ctx.timings.items()},
@@ -622,6 +623,9 @@ def build_report(items: list[JobDocument], facts: list[FactRow], job: Job) -> di
             for i in items
             if i.state == "failed"
         ][:50],
+        "documents_in_language_fallback": sorted(
+            i.uri for i in items if i.stats.get("language_mode") == "fallback"
+        )[:50],
         "facts_by_status": dict(Counter(f.status for f in facts)),
         "facts_by_confidence": dict(bands),
         "rejected_by_rule": dict(rejected.most_common(20)),

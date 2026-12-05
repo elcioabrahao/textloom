@@ -15,16 +15,15 @@ import re
 from collections import defaultdict
 from typing import Any, ClassVar
 
+from textloom.languages import articles_pattern
 from textloom.ontology.profile import Profile
 from textloom.pipeline.model import Mention
 from textloom.pipeline.runtime import Context, ModelLoader
 from textloom.stages.linguistic import load_nlp
 
-_ARTICLES = re.compile(r"^(the|a|an|o|a|os|as|um|uma)\s+", re.IGNORECASE)
-
 
 def normalise_surface(text: str) -> str:
-    return re.sub(r"\s+", " ", _ARTICLES.sub("", text.strip())).lower()
+    return re.sub(r"\s+", " ", articles_pattern().sub("", text.strip())).lower()
 
 
 def noisy_or(*scores: float) -> float:

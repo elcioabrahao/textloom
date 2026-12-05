@@ -17,6 +17,7 @@ from rdflib.namespace import DCTERMS, OWL, PROV, RDF, RDFS, SH, SKOS, XSD
 from rdflib.term import Node
 
 from textloom.errors import ValidationError
+from textloom.languages import get_pack
 from textloom.ontology.loaders import OntologyBundle
 from textloom.ontology.profile import (
     CardinalityRule,
@@ -85,21 +86,9 @@ def _by_lang(lits: Iterable[Literal]) -> dict[str, list[str]]:
 
 
 def _variants(text: str, lang: str | None) -> list[str]:
-    """Case and simple plural variants. Lemmas are handled by the M1 spaCy matcher."""
-    out = {text.lower()}
-    if lang in (None, "", "en") and text and text[-1].isalpha():
-        words = text.lower().split()
-        last = words[-1]
-        if last.endswith("s"):
-            return sorted(out)  # already plural or a mass noun: no guess
-        if last.endswith("y") and len(last) > 2 and last[-2] not in "aeiou":
-            plural = last[:-1] + "ies"
-        elif last.endswith(("x", "z", "ch", "sh")):
-            plural = last + "es"
-        else:
-            plural = last + "s"
-        out.add(" ".join([*words[:-1], plural]))
-    return sorted(out)
+    """Case and plural variants from the label language's pack (English for untagged
+    labels). Lemmas are handled by the spaCy matcher."""
+    return get_pack(lang or None).label_variants(text)
 
 
 def _closure(start: Iterable[str], edges: dict[str, list[str]]) -> list[str]:

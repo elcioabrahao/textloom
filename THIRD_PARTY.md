@@ -72,7 +72,7 @@ licences from the model card on Hugging Face. Re-verify when versions change.
 | gliner-relex-large | knowledgator/gliner-relex-large-v1.0 @ 4aedc922… | Apache-2.0 | allowed (option) | relations |
 | minilm-multilingual | sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2 @ e8f8c211… | Apache-2.0 | allowed | linking by embeddings |
 | spacy-en-sm | spaCy `en_core_web_sm` 3.8.0 (wheel) | MIT | allowed | linguistic (English) |
-| spacy-pt-sm | spaCy `pt_core_news_sm` 3.8.0 | CC-BY-SA-4.0 | **opt-in** (ADR 0011) | linguistic (Portuguese) |
+| spacy-pt-sm | spaCy `pt_core_news_sm` 3.8.0 | CC-BY-SA-4.0 | **not installed**; registered only by the example `textloom-lang-pt` pack (`packs/`), then **opt-in** (ADR 0011, 0017) | linguistic (Portuguese) |
 
 The default PDF pipeline (`native`) loads **no model** (ADR 0006). Licences were read from
 each model card's metadata on 2026-11-29 (ADR 0010).

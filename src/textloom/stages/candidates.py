@@ -25,6 +25,7 @@ from itertools import combinations
 from typing import Any, ClassVar
 
 from textloom.candidates.model import Occurrence, norm_label
+from textloom.languages import get_pack
 from textloom.pipeline.model import Mention, Sentence, evidence_for
 from textloom.pipeline.runtime import Context, ModelLoader
 
@@ -52,19 +53,6 @@ _VERB_CUT = re.compile(
     r"may|might|do|does|did|seem|seems|look|looks)\b.*$",
     re.IGNORECASE,
 )
-_GENERIC = frozenset(
-    (
-        "other most more many every popular classic typical common good great best new old "
-        "long short small large big very certain various several same different similar "
-        "main whole entire little own almost such some any each few"
-    ).split()
-)
-_UNIT_WORDS = frozenset(
-    (
-        "inch inches mm millimetre millimetres millimeter millimeters cm month months year "
-        "years minute minutes hour hours percent cigars cigar"
-    ).split()
-)
 _DET = re.compile(
     r"^(?:the|a|an|this|that|these|those|its|their|our|some|other|another)\s+", re.IGNORECASE
 )
@@ -90,18 +78,23 @@ class CandidatesStage:
         known = {norm_label(p.text) for c in ctx.profile.body.concepts for p in c.patterns}
         known |= {p.lower for c in ctx.profile.body.concepts for p in c.patterns}
         concept_mentions = [m for m in ctx.mentions if m.iri]
+        # The text patterns are English; other packs opt in with ``candidate_patterns``.
+        patterns = get_pack(ctx.language).candidate_patterns
         out: list[Occurrence] = []
         for sent in ctx.sentences:
             in_sent = sorted(
                 (m for m in concept_mentions if m.sentence == sent.index), key=lambda m: m.start
             )
-            out += self._synonyms(ctx, sent, in_sent, known)
-            out += self._hearst(ctx, sent, in_sent, known)
+            if patterns:
+                out += self._synonyms(ctx, sent, in_sent, known)
+                out += self._hearst(ctx, sent, in_sent, known)
             self._cooccurrence(ctx, sent, in_sent, out)
-        out += self._noun_chunks(ctx, concept_mentions, known)
+        if patterns:
+            out += self._noun_chunks(ctx, concept_mentions, known)
         out += self._unlinked(ctx, known)
         out += self._surface_forms(ctx, known)
-        out = self._definitional(ctx, out)
+        if patterns:
+            out = self._definitional(ctx, out)
         ctx.candidates = out
 
     # ------------------------------------------------------------------ helpers
@@ -320,15 +313,17 @@ class CandidatesStage:
     ) -> list[Occurrence]:
         out: list[Occurrence] = []
         units = {u.index: u for u in ctx.doc.units}
+        pack = get_pack(ctx.language)
+        generic, unit_words = pack.generic_modifiers, pack.unit_words()
         for idx, sdoc in ctx.spacy_docs.items():
             if not sdoc.has_annotation("DEP"):
                 continue
             base = units[idx].start
             for chunk in sdoc.noun_chunks:
                 toks = [t for t in chunk if t.pos_ not in ("DET", "PRON", "NUM", "PUNCT")]
-                while toks and (toks[0].pos_ == "ADV" or toks[0].lower_ in _GENERIC):
+                while toks and (toks[0].pos_ == "ADV" or toks[0].lower_ in generic):
                     toks = toks[1:]  # "almost every humidor" -> "humidor"
-                if not toks or len(toks) > 4 or toks[-1].lower_ in _UNIT_WORDS:
+                if not toks or len(toks) > 4 or toks[-1].lower_ in unit_words:
                     continue
                 if len(toks) == 1 and (
                     toks[0].pos_ not in ("NOUN", "PROPN")

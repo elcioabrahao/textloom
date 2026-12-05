@@ -21,6 +21,7 @@ from typing import Any, ClassVar, Protocol
 from textloom.config import LicencePolicy
 from textloom.documents import ParsedDocument
 from textloom.errors import NotFoundError, UpstreamUnavailableError
+from textloom.languages import get_pack
 from textloom.models_registry import ModelEntry, require_model
 from textloom.ontology.profile import Profile
 from textloom.pipeline.model import Fact, Mention, Sentence, ValueMention
@@ -168,6 +169,13 @@ class Pipeline:
             shapes_ttl=shapes_ttl,
             language=doc.language or "en",
         )
+        pack = get_pack(ctx.language)
+        ctx.stats["language_mode"] = "fallback" if pack.fallback else "pack"
+        if pack.fallback:
+            ctx.notes.append(
+                f"no language pack for {ctx.language!r}: language-neutral fallback "
+                "(tokens and sentences only, FR-EXT-11)"
+            )
         for stage in self.stages:
             t0 = time.perf_counter()
             stage.run(ctx)

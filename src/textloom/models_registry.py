@@ -126,22 +126,20 @@ REGISTRY: tuple[ModelEntry, ...] = (
         gpu="no",
         used_by="linguistic (English)",
     ),
-    ModelEntry(
-        key="spacy-pt-sm",
-        hub_id="spacy/pt_core_news_sm",
-        revision="3.8.0",
-        licence="CC-BY-SA-4.0",
-        licence_source="https://huggingface.co/spacy/pt_core_news_sm (card metadata)",
-        verified_on="2026-11-29",
-        size_mb=13,
-        gpu="no",
-        used_by="linguistic (Portuguese, opt-in; default is spacy.blank('pt'))",
-    ),
 )
 
 
+def all_entries() -> tuple[ModelEntry, ...]:
+    """Core entries plus the models that installed language packs bring (FR-EXT-11)."""
+    from textloom.languages import installed_packs
+
+    extra = tuple(m for p in installed_packs().values() for m in p.models)
+    core = {e.key for e in REGISTRY}
+    return REGISTRY + tuple(m for m in extra if m.key not in core)
+
+
 def get_model(key: str) -> ModelEntry:
-    for entry in REGISTRY:
+    for entry in all_entries():
         if entry.key == key:
             return entry
     raise NotFoundError(
@@ -180,5 +178,5 @@ def registry_report(policy: LicencePolicy) -> list[dict[str, object]]:
             "allowed": policy.is_allowed(e.licence),
             "opt_in": policy.is_opt_in(e.licence),
         }
-        for e in REGISTRY
+        for e in all_entries()
     ]

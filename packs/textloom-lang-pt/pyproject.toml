@@ -1,0 +1,17 @@
+[project]
+name = "textloom-lang-pt"
+version = "0.0.1"
+description = "Example Portuguese language pack for Textloom (FR-EXT-11, ADR 0014)."
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = ["textloom-kg"]
+
+[project.entry-points."textloom.languages"]
+pt = "textloom_lang_pt:PACK"
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/textloom_lang_pt"]
