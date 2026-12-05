@@ -53,6 +53,18 @@ requirements did not anticipate.
 - **Guide fix from the smoke run.** After `register_corpus`, the setup step offered a
   workspace for the oldest corpus even when it already had one; it now offers the newest
   corpus without a workspace.
+- **Reaching Lakeloom from a container (2026-12-05, M2 exit-gate run).** Lakeloom's MCP
+  endpoint has DNS-rebinding protection that accepts only loopback Host headers and its own
+  public URL, so `http://host.docker.internal:8000/mcp` answered **421 Invalid Host header**;
+  and Lakeloom's Keycloak would have put `host.docker.internal:8180` in the token's `iss`.
+  The contract tests did not see it because they run on the host. Simplest fix without
+  touching Lakeloom: a `lakeloom-forward` service (the server image running
+  `deploy/compose/forward.py`, no new image) shares the server's network namespace and
+  forwards `localhost:8000` and `localhost:8180` to the host, so the server reaches Lakeloom
+  exactly as a host client does. Only the server talks to Lakeloom. A configurable list of
+  extra allowed hosts in Lakeloom is follow-up 7 in `docs/lakeloom-integration.md`.
+  The same run showed the handshake failure surfacing as an untyped "Error executing tool"
+  (the SDK wraps it in an ExceptionGroup); it is now `upstream_unavailable` with a hint.
 
 ## Consequences
 

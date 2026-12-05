@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import base64
 from collections.abc import AsyncGenerator, Callable
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
 from typing import Any, cast
 
 import httpx
@@ -69,11 +69,36 @@ async def read_resource(settings: Settings, url: str, uri: str) -> bytes | None:
             except MCPError:
                 return None
             return contents_to_bytes(list(result.contents))
-    except (OSError, httpx2.HTTPError) as exc:
-        raise UpstreamUnavailableError(
-            f"Lakeloom at {url} is unreachable: {type(exc).__name__}",
-            hint="Check that Lakeloom is running; the operator should check lakeloom.mcp_url.",
-        ) from exc
+    except Exception as exc:
+        found = transport_failure(exc)
+        if found is None:
+            raise
+        raise unreachable(url, found) from exc
+
+
+def transport_failure(exc: BaseException) -> BaseException | None:
+    """The network or MCP handshake error inside ``exc``, which the SDK may wrap in an
+    ExceptionGroup from its task group; None when ``exc`` is something else."""
+    import httpx2
+    from mcp.shared.exceptions import MCPError
+
+    if isinstance(exc, OSError | httpx2.HTTPError | MCPError):
+        return exc
+    if isinstance(exc, BaseExceptionGroup):
+        for inner in cast(BaseExceptionGroup[BaseException], exc).exceptions:
+            found = transport_failure(inner)
+            if found is not None:
+                return found
+    return None
+
+
+def unreachable(url: str, exc: BaseException) -> UpstreamUnavailableError:
+    """FR-AGT-04: a typed error for a Lakeloom that cannot be reached or refuses us."""
+    return UpstreamUnavailableError(
+        f"Lakeloom at {url} is unreachable or refused the connection: {type(exc).__name__}: {exc}",
+        hint="Check that Lakeloom is running and accepts this host name (its DNS-rebinding "
+        "protection refuses unknown Host headers); the operator should check lakeloom.mcp_url.",
+    )
 
 
 # --------------------------------------------------------------------------- proposals (M2)
@@ -106,17 +131,23 @@ def http_client_factory(settings: Settings) -> ClientFactory:
 
         token = await client_credentials_token(settings)
         headers = {"Authorization": f"Bearer {token}"} if token else {}
-        try:
-            async with (
-                httpx2.AsyncClient(headers=headers, timeout=120) as http,
-                Client(streamable_http_client(url, http_client=http)) as client,
-            ):
+        async with AsyncExitStack() as stack:
+            try:
+                http = await stack.enter_async_context(
+                    httpx2.AsyncClient(headers=headers, timeout=120)
+                )
+                client = await stack.enter_async_context(
+                    Client(streamable_http_client(url, http_client=http))
+                )
+            except Exception as exc:  # the handshake: any transport or MCP refusal
+                found = transport_failure(exc)
+                if found is None:
+                    raise
+                raise unreachable(url, found) from exc
+            try:
                 yield client
-        except (OSError, httpx2.HTTPError) as exc:
-            raise UpstreamUnavailableError(
-                f"Lakeloom at {url} is unreachable: {type(exc).__name__}",
-                hint="Check that Lakeloom is running; the operator should check lakeloom.mcp_url.",
-            ) from exc
+            except (OSError, httpx2.HTTPError) as exc:
+                raise unreachable(url, exc) from exc
 
     return connect
 

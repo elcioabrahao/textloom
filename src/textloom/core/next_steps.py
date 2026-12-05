@@ -917,11 +917,15 @@ def detect_g13(ws: WorkspaceState, t: GuideThresholds) -> list[Step]:
         total = j.facts_by_predicate.get(prop, 0)
         if rejected >= t.g13_min_rejected and total and rejected / total > t.g13_rejection_share:
             rules = {k: v for k, v in j.rejected_by_rule.items() if k.endswith(prop)}
+            local = prop.rsplit("/", 1)[-1].rsplit("#", 1)[-1]  # ontology IRI, not doc text
             steps.append(
                 Step(
                     id=f"G13-rejections-{prop.rsplit('/', 1)[-1]}",
                     signal="G13",
-                    title="Many statements about one property break the ontology's rules",
+                    title=(
+                        f"{rejected} of {total} statements about `{local}` break the "
+                        "ontology's rules"
+                    ),
                     why=(
                         "The text says things the ontology does not allow (for example a value "
                         "on a term outside the property's domain). It may be an extraction "

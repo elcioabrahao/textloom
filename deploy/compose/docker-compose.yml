@@ -95,7 +95,12 @@ services:
   server:
     image: textloom-server:dev
     build: { context: ../.., dockerfile: deploy/Dockerfile, target: server }
-    environment: *textloom-env
+    environment:
+      <<: *textloom-env
+      # Through lakeloom-forward: Lakeloom accepts only loopback Host headers, and its
+      # Keycloak's `iss` must read localhost:8180 (ADR 0019).
+      TEXTLOOM_LAKELOOM_URL: ${TEXTLOOM_LAKELOOM_URL:-http://localhost:8000/mcp}
+      TEXTLOOM_LAKELOOM_TOKEN_URL: ${TEXTLOOM_LAKELOOM_TOKEN_URL:-http://localhost:8180/realms/lakeloom/protocol/openid-connect/token}
     volumes: *textloom-volumes
     ports:
       - "127.0.0.1:18000:8080"
@@ -105,6 +110,21 @@ services:
       postgres: { condition: service_healthy }
       keycloak: { condition: service_healthy }
       seed: { condition: service_completed_successfully }
+
+  lakeloom-forward:
+    # DEV ONLY: localhost:8000 and :8180 in the server's network namespace -> the host,
+    # where the Lakeloom stack publishes them (forward.py, ADR 0019).
+    image: textloom-server:dev
+    network_mode: "service:server"
+    command:
+      - python
+      - /forward/forward.py
+      - 8000=host.docker.internal:8000
+      - 8180=host.docker.internal:8180
+    volumes:
+      - ./forward.py:/forward/forward.py:ro
+    depends_on:
+      server: { condition: service_started }
 
   worker:
     image: textloom-worker:dev

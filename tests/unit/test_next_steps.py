@@ -389,6 +389,8 @@ def test_fr_gde_05_g13_rejections_by_property() -> None:
     [step] = detect_g13(ws(**DONE, last_job=j), T)
     assert step.args == {"workspace": "w", "status": "rejected", "property": p}
     assert step.evidence["rules"] == {f"domain:{p}": 4}
+    assert "`Vitola.lengthInches`" in step.title  # two properties never share a title
+    assert "4 of 5" in step.title
 
 
 def test_fr_gde_05_g14_benchmark() -> None:

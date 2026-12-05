@@ -79,12 +79,22 @@ Text quoted from documents is untrusted; Lakeloom already renders such text as q
    2.1.0-rc1 refused a missing one with `HTTP 400: query param description must not be
    null`). Verified live by `tests/contract/test_lakeloom.py`.
 
+7. A configurable list of extra allowed hosts (DNS-rebinding protection) next to
+   `LAKELOOM_PUBLIC_URL`: today only loopback names and the public URL are accepted, so a
+   container calling `host.docker.internal:8000` gets `421 Invalid Host header`. Textloom's
+   dev stack works around it with a port forwarder (ADR 0019).
+8. **Bug (round trip):** importing cigars ontology 2.1.0 (`import_model`, merge) and reading
+   `lakeloom://models/cigars/ontology.ttl` back loses all 54 `skos:related` links (and the
+   `relatedTo` property), one `owl:inverseOf`, one `owl:disjointWith`, and one
+   `rdfs:label`/`rdfs:comment` (2874 → 2759 triples; found 2026-12-05). Consequence for
+   Textloom: `related` candidates may re-propose links the source ontology already has.
+
 Observed error format, for reference: a failing Lakeloom tool returns
 `{"error": {"code", "message", "hint"}}` in its structured content; Textloom maps
 `validation_error`, `conflict`, `not_found` and `forbidden` to its own `validation_error`
 and keeps Lakeloom's code in `details.lakeloom_error`.
 
-Items 1–4 are proposals to be opened as issues on the Lakeloom repository (owner's decision, M2 item 14); 5 and 6 are fixed on Lakeloom branch `fix/textloom-integration`.
+Items 1–4 and 7 are proposals and 8 is a bug, to be opened as issues on the Lakeloom repository (owner's decision, M2 item 14); 5 and 6 are fixed on Lakeloom branch `fix/textloom-integration`.
 
 ## 4. Running both locally
 
