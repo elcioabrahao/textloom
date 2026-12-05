@@ -158,7 +158,7 @@ _UNIT_TAIL = re.compile(r"^\s*([-+]?[\d.,/ ]+\d)\b.*$")
 _WHOLE_LITERALS = ("#date", "#dateTime", "#gYear", "#gYearMonth")
 
 
-def _surface_object(fact: Any) -> str:
+def surface_object(fact: Any) -> str:
     if fact.object_is_literal and str(fact.datatype or "").endswith(_WHOLE_LITERALS):
         return str(fact.object)  # the normalised date, not the first number of the text
     if fact.object_is_literal:
@@ -178,6 +178,29 @@ def profile_for(onto: Ontology) -> Profile:
         ontology_format="turtle",
     )
     return compile_profile(bundle)
+
+
+def pipeline_runner(system: str, loader: ModelLoader, provider: Any = None) -> Any:
+    """A whole-document runner for the format-loss test: ``doc -> (facts, sentence spans)``."""
+    spec = system_spec(system)
+    options = dict(spec["options"])
+    if provider is not None:
+        options["provider"] = provider
+    pipe = Pipeline.build(spec["stages"], spec["thresholds"], loader, options)
+    profiles: dict[str, Profile] = {}
+
+    def run(item: Item) -> Any:
+        if item.ontology.id not in profiles:
+            profiles[item.ontology.id] = profile_for(item.ontology)
+        profile = profiles[item.ontology.id]
+
+        def runner(doc: Any) -> tuple[list[Any], dict[int, tuple[int, int]]]:
+            ctx = pipe.run(doc, profile, base_iri(item.ontology.id) + "entity/")
+            return list(ctx.facts), {s.index: (s.start, s.end) for s in ctx.sentences}
+
+        return runner
+
+    return run
 
 
 def run_pipeline_system(
@@ -222,8 +245,7 @@ def run_pipeline_system(
             result.seconds.append(time.perf_counter() - t0)
             kept = [f for f in ctx.facts if f.status != "rejected" and f.kind != "class_assertion"]
             triples = [
-                (f.subject_label, f.predicate.removeprefix(prefix), _surface_object(f))
-                for f in kept
+                (f.subject_label, f.predicate.removeprefix(prefix), surface_object(f)) for f in kept
             ]
             result.predicted_total += len(kept)
             result.out_of_bounds += sum(

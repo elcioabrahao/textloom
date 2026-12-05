@@ -36,7 +36,19 @@ the harness tests the real pipeline, not a special path.
 
 Text2KGBench is plain text. `textloom bench format-loss` renders the same sentences into PDF
 and DOCX with several layouts (one and two columns, headers/footers, tables) and reports the
-F1 drop versus TXT. This tests parsing without a second gold standard.
+F1 drop versus TXT. This tests parsing without a second gold standard (ADR 0025).
+
+```bash
+uv run textloom bench format-loss --subset ci              # rules and hybrid, all layouts
+uv run textloom bench format-loss --systems hybrid --layouts pdf-2col,docx-table
+```
+
+Each ontology's sentences become one document (a title, paragraphs of three sentences);
+each rendering is parsed by the normal parse stage and run through the same pipeline system.
+Facts are attributed back to benchmark sentences through their evidence, then scored with the
+per-sentence metric. The report gives P/R/F1, the drop against the `txt` rendering, the share
+of sentences that reach the parsed text whole, and facts that match no sentence (for example
+read in a running header). LLM systems are not run: the test is about parsing.
 
 ## Cigars corpus
 

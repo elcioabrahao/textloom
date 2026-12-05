@@ -61,8 +61,8 @@ licences from the model card on Hugging Face. Re-verify when versions change.
 | pytest, pytest-cov, ruff, pyright | MIT |
 | pytest-asyncio | Apache-2.0 |
 | hypothesis | MPL-2.0 (test-time only; not shipped) |
-| reportlab (fixture generation) | BSD-3-Clause |
-| python-docx (fixture generation; also a Docling dependency) | MIT |
+| reportlab (fixture generation; format-loss test, `eval` extra) | BSD-3-Clause |
+| python-docx (fixture generation; format-loss test, `eval` extra; also a Docling dependency) | MIT |
 
 ## Container images of the dev stack (`deploy/`, not distributed)
 

@@ -203,11 +203,19 @@ def models_download(
 
 @app.command()
 def bench(
-    benchmark: Annotated[str, typer.Argument(help="text2kgbench")] = "text2kgbench",
+    benchmark: Annotated[str, typer.Argument(help="text2kgbench or format-loss")] = "text2kgbench",
     subset: Annotated[str, typer.Option(help="ci (203 sentences) or full")] = "ci",
     systems: Annotated[
-        str, typer.Option(help="comma-separated systems")
-    ] = "rules,hybrid,hybrid+adjudicator,llm-only",
+        str | None,
+        typer.Option(
+            help="comma-separated systems (text2kgbench default: rules,hybrid,"
+            "hybrid+adjudicator,llm-only; format-loss default: rules,hybrid)"
+        ),
+    ] = None,
+    layouts: Annotated[
+        str | None,
+        typer.Option(help="format-loss only: comma-separated layouts (default: all)"),
+    ] = None,
     runs: Annotated[int, typer.Option(help="runs for non-deterministic (LLM) systems")] = 3,
     data: Annotated[Path, typer.Option(help="benchmark data root")] = Path("benchmarks/data"),
     out: Annotated[Path | None, typer.Option(help="write the Markdown report here")] = None,
@@ -217,9 +225,12 @@ def bench(
         typer.Option(help="quote benchmark sentences in error samples (not for committed reports)"),
     ] = False,
 ) -> None:
-    """Run a benchmark through the normal pipeline (FR-EVAL-01..03, FR-EVAL-06)."""
-    if benchmark != "text2kgbench":
-        raise typer.BadParameter("only text2kgbench is available in this version")
+    """Run a benchmark through the normal pipeline (FR-EVAL-01..04, FR-EVAL-06).
+
+    ``format-loss`` renders the Text2KGBench sentences to PDF and DOCX layouts, parses them and
+    reports the F1 drop against plain text (FR-EVAL-04, ADR 0025)."""
+    if benchmark not in ("text2kgbench", "format-loss"):
+        raise typer.BadParameter("use text2kgbench or format-loss")
     import importlib.util
 
     from textloom.evaluation.harness import SYSTEMS, report_markdown, run_benchmark
@@ -235,11 +246,19 @@ def bench(
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         root = module.fetch(data)
-    chosen = [s.strip() for s in systems.split(",") if s.strip()]
+    default = (
+        "rules,hybrid"
+        if benchmark == "format-loss"
+        else ("rules,hybrid,hybrid+adjudicator,llm-only")
+    )
+    chosen = [s.strip() for s in (systems or default).split(",") if s.strip()]
     unknown = sorted(set(chosen) - set(SYSTEMS))
     if unknown:
         raise typer.BadParameter(f"unknown systems {unknown}; use {list(SYSTEMS)}")
     settings = Settings()
+    if benchmark == "format-loss":
+        _format_loss(root, subset, chosen, layouts, settings, out, json_out)
+        return
 
     def provider_factory(system: str) -> object:
         from textloom.llm import get_provider
@@ -292,6 +311,78 @@ def bench(
             ),
             encoding="utf-8",
         )
+    typer.echo(md)
+
+
+def _format_loss(
+    root: Path,
+    subset: str,
+    systems: list[str],
+    layouts: str | None,
+    settings: Settings,
+    out: Path | None,
+    json_out: Path | None,
+) -> None:
+    import hashlib
+
+    from textloom.config import ParsingConfig
+    from textloom.evaluation import format_loss as fl
+    from textloom.evaluation.harness import needs_llm, pipeline_runner, surface_object
+    from textloom.evaluation.text2kgbench import iter_items
+    from textloom.pipeline.runtime import ModelLoader
+    from textloom.stages.parse import ParseLimits, parse_bytes
+
+    if "llm-only" in systems or any(needs_llm(s) for s in systems):
+        raise typer.BadParameter("format-loss runs pipeline systems without an LLM")
+    chosen = [x.strip() for x in (layouts or ",".join(fl.LAYOUTS)).split(",") if x.strip()]
+    unknown = sorted(set(chosen) - set(fl.LAYOUTS))
+    if unknown:
+        raise typer.BadParameter(f"unknown layouts {unknown}; use {list(fl.LAYOUTS)}")
+    if "txt" not in chosen:
+        chosen.insert(0, "txt")  # the reference
+    policy = settings.file_config.licences
+    parsing = ParsingConfig()
+    limits = ParseLimits(max_bytes=50 * 1024 * 1024, max_pages=100)
+
+    def parse(data: bytes, uri: str, media_type: str) -> object:
+        return parse_bytes(
+            data,
+            uri=uri,
+            sha256=hashlib.sha256(data).hexdigest(),
+            media_type=media_type,
+            parsing=parsing,
+            limits=limits,
+            licences=policy,
+        )
+
+    loader = ModelLoader(policy, settings.model_cache)
+    items = list(iter_items(root, subset))
+    try:
+        results = fl.run_format_loss(
+            items,
+            systems,
+            chosen,
+            parse=parse,  # pyright: ignore[reportArgumentType]
+            runners={s: pipeline_runner(s, loader) for s in systems},
+            surface=surface_object,
+            progress=lambda m: typer.echo(m, err=True),
+        )
+    except TextloomError as exc:
+        _fail(exc)
+        return
+    commit = root.name if root.name != "data" else root.parent.name
+    md = fl.report_markdown(results, __version__, subset, commit)
+    if out:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(md, encoding="utf-8")
+    if json_out:
+        json_out.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "subset": subset,
+            "dataset": commit,
+            "systems": {s: {k: r.summary() for k, r in by.items()} for s, by in results.items()},
+        }
+        json_out.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
     typer.echo(md)
 
 

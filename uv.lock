@@ -4707,6 +4707,8 @@ cloud = [
 ]
 eval = [
     { name = "nltk" },
+    { name = "python-docx" },
+    { name = "reportlab" },
 ]
 nlp = [
     { name = "docling" },
@@ -4756,9 +4758,11 @@ requires-dist = [
     { name = "pydantic-settings", specifier = ">=2.16,<3" },
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.15,<3" },
     { name = "pyshacl", marker = "extra == 'nlp'", specifier = ">=0.40.2,<0.41" },
+    { name = "python-docx", marker = "extra == 'eval'", specifier = ">=1.2" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "rapidfuzz", marker = "extra == 'nlp'", specifier = ">=3.14,<4" },
     { name = "rdflib", specifier = ">=7.6,<8" },
+    { name = "reportlab", marker = "extra == 'eval'", specifier = ">=4.0" },
     { name = "s3fs", marker = "extra == 'cloud'", specifier = ">=2026.9.0" },
     { name = "sentence-transformers", marker = "extra == 'nlp'", specifier = ">=6.3,<7" },
     { name = "spacy", marker = "extra == 'nlp'", specifier = ">=3.8.18,<3.9" },
