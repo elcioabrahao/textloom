@@ -38,6 +38,10 @@ nlp = [
     "sentence-transformers>=6.3,<7",
     "pyshacl>=0.40.2,<0.41",
     "rapidfuzz>=3.14,<4",
+    # Pulled by Docling, GLiNER and sentence-transformers. Listed here only so that
+    # [tool.uv.sources] can take them from the CPU-only index on Linux (ADR 0020).
+    "torch>=2.15,<3",
+    "torchvision>=0.29,<1",
 ]
 # Benchmark harness (Porter stemmer for Text2KGBench hallucination metrics).
 eval = [
@@ -89,7 +93,16 @@ en = "textloom.languages.english:ENGLISH"
 [tool.uv]
 default-groups = ["dev", "models"]
 
+# Linux (worker image, CI) gets CPU-only PyTorch: no CUDA wheels (ADR 0020). macOS wheels on
+# PyPI are already CPU/MPS. Published metadata is unaffected; GPU users install from PyPI.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
 [tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 en_core_web_sm = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl" }
 
 [build-system]

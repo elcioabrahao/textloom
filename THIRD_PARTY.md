@@ -28,7 +28,8 @@ licences from the model card on Hugging Face. Re-verify when versions change.
 | Package | Version | Licence |
 | --- | --- | --- |
 | docling, docling-core, docling-parse, docling-ibm-models | 2.154.0 / 2.108.0 / 7.28.0 / 4.0.5 | MIT |
-| torch (pulled by Docling) | 2.15.0 | BSD-3-Clause and bundled permissive licences |
+| torch (pulled by Docling; CPU build on Linux, ADR 0020) | 2.15.0 | BSD-3-Clause and bundled permissive licences |
+| torchvision (pulled by Docling; CPU build on Linux) | 0.29.2 | BSD-3-Clause |
 | spacy | 3.8.18 | MIT |
 | gliner | 0.2.30 | Apache-2.0 |
 | sentence-transformers | 6.3.0 | Apache-2.0 |
