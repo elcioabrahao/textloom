@@ -286,3 +286,18 @@ def test_fr_eval_03_dates_are_written_whole_not_as_the_day() -> None:
         object_is_literal=True, object_label="546 metres", object="546", datatype=xsd + "decimal"
     )
     assert _surface_object(number) == "546"
+
+
+def test_adr_0024_typed_adjudicator_systems() -> None:
+    from textloom.evaluation.harness import SYSTEMS, needs_llm, system_spec
+
+    for name, soft in (("hybrid+adj-typed", False), ("hybrid-soft+adj-typed", True)):
+        assert name in SYSTEMS
+        spec = system_spec(name)
+        assert "adjudicator" in spec["stages"]
+        assert spec["options"]["adjudicate_pairs"] == "typed"
+        assert (spec["options"].get("domain_range") == "soft") is soft
+        assert needs_llm(name)
+    assert needs_llm("hybrid+adjudicator")
+    assert needs_llm("llm-only")
+    assert not needs_llm("hybrid-soft")

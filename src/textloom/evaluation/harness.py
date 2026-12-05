@@ -40,7 +40,35 @@ from textloom.pipeline.presets import PRESETS
 from textloom.pipeline.runtime import ModelLoader, Pipeline
 from textloom.stages.parse_text import parse_text
 
-SYSTEMS = ("rules", "hybrid", "hybrid-soft", "hybrid+adjudicator", "llm-only")
+SYSTEMS = (
+    "rules",
+    "hybrid",
+    "hybrid-soft",
+    "hybrid+adjudicator",
+    "hybrid+adj-typed",
+    "hybrid-soft+adj-typed",
+    "llm-only",
+)
+# Variants of a preset: (preset, option overrides). ADR 0022 (soft), ADR 0024 (typed pairs).
+_VARIANTS: dict[str, tuple[str, dict[str, Any]]] = {
+    "hybrid": ("balanced", {}),
+    "hybrid-soft": ("balanced", {"domain_range": "soft"}),
+    "hybrid+adjudicator": ("balanced+adjudicator", {}),
+    "hybrid+adj-typed": ("balanced+adjudicator", {"adjudicate_pairs": "typed"}),
+    "hybrid-soft+adj-typed": (
+        "balanced+adjudicator",
+        {"adjudicate_pairs": "typed", "domain_range": "soft"},
+    ),
+}
+
+
+def needs_llm(system: str) -> bool:
+    """llm-only, and every system whose preset runs the adjudicator."""
+    if system in _VARIANTS:
+        return "adjudicator" in PRESETS[_VARIANTS[system][0]].stages
+    return system == "llm-only"
+
+
 # USD per million tokens (input, output) when the API does not report the cost itself.
 # TypeSafe Jev: $0.042 per million input tokens, output free (docs.typesafe.ai/models,
 # read 2026-11-29). OpenRouter reports the cost of each call (usage.cost).
@@ -64,26 +92,18 @@ _RULES = {
 def system_spec(system: str) -> dict[str, Any]:
     if system == "rules":
         return _RULES
-    preset = {
-        "hybrid": "balanced",
-        "hybrid-soft": "balanced",
-        "hybrid+adjudicator": "balanced+adjudicator",
-    }[system]
+    preset, overrides = _VARIANTS[system]
     p = PRESETS[preset]
     # Candidates do not affect extraction metrics: leave them out so runs stay comparable.
     stages = [s for s in p.stages if s != "candidates"]
-    options = dict(p.options)
-    if system == "hybrid-soft":  # ADR 0022: out-of-domain model relations kept for review
-        options["domain_range"] = "soft"
-    return {"stages": stages, "thresholds": p.thresholds, "options": options}
+    return {"stages": stages, "thresholds": p.thresholds, "options": {**p.options, **overrides}}
 
 
 def config_hash(system: str) -> str:
     """Matches ``PipelineConfig.config_hash()`` for preset-based systems (guide signal G14)."""
-    if system in ("hybrid", "hybrid+adjudicator"):
-        return PRESETS["balanced" if system == "hybrid" else "balanced+adjudicator"].config_hash()
-    if system == "hybrid-soft":
-        return PRESETS["balanced"].config_hash({"options": {"domain_range": "soft"}})
+    if system in _VARIANTS:
+        preset, overrides = _VARIANTS[system]
+        return PRESETS[preset].config_hash({"options": overrides} if overrides else None)
     return hashlib.sha256(f"{system}:{sorted(_RULES.items())}".encode()).hexdigest()
 
 
@@ -327,12 +347,12 @@ def run_benchmark(
     predictions: dict[str, dict[str, list[Triple]]] = {}
     funnels: dict[str, dict[str, Counter[str]]] = {}
     for system in systems:
-        needs_llm = system in ("llm-only", "hybrid+adjudicator")
-        deterministic = not needs_llm
+        llm = needs_llm(system)
+        deterministic = not llm
         n = 1 if deterministic else runs
         for _ in range(n):
-            provider = provider_factory(system) if needs_llm and provider_factory else None
-            if needs_llm and provider is None:
+            provider = provider_factory(system) if llm and provider_factory else None
+            if llm and provider is None:
                 raise ValueError(f"system {system} needs an LLM provider")
             if system == "llm-only":
                 res = run_llm_only(items, provider, progress)
@@ -373,7 +393,8 @@ def report_markdown(
         "(Jev: US$0.042 per million input tokens, output free).",
         "- Conformance is Text2KGBench's (the relation is in the ontology). Domain/range "
         "violations: share of a pipeline system's triples whose fact breaks the property's "
-        "domain or range (only `hybrid-soft` keeps such facts, as `needs_review`; ADR 0022); "
+        "domain or range (only the soft-mode systems keep such facts, as `needs_review`; "
+        "ADR 0022); "
         "llm-only output carries no types, so it is not measured.",
         "- `llm-only` uses a strict JSON schema; the Jev adjudicator returns typed answers "
         "(a Noul gate plus a Choice over the extractors' candidates).",
