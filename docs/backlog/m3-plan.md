@@ -43,16 +43,13 @@ Items 1–3 are the critical path and the main risk: the M1 gap is large, and a 
 pipeline may not reach llm-only F1. Items 5–8 do not depend on them and can be done while
 benchmark runs go.
 
-## Decisions needing the owner
+## Decisions (owner, 2026-12-05; ADR 0021)
 
-1. **LettrIA data.** No public release found. Options: (a) ask the authors (EURECOM /
-   Lettria) for the data and its licence; (b) until it arrives, measure the criterion on
-   Text2KGBench DBpedia-WebNLG (the source LettrIA refines; data CC BY-NC-SA 4.0, download
-   only) and state that in the report; (c) both.
-2. **Reading of the criterion.** If, after items 2–3, hybrid F1 is still below llm-only, is the
-   gate met by publishing the per-relation-type loss report and the adjudicator evaluation
-   (the criterion's own fallback clause), or does M3 stay open?
-3. **Which llm-only baseline counts as "best".** M1 used DeepSeek V4 Flash through OpenRouter.
-   Stronger models raise the bar and the cost of every run.
-4. **Publishing.** PyPI (`textloom-kg`), GHCR images, docs host (GitHub Pages?) and the GPU image
-   build (it cannot be tested on this Mac; CI only).
+1. **LettrIA data:** the owner asks the authors; meanwhile the criterion is measured on
+   Text2KGBench DBpedia-WebNLG (download only), stated in every report. Item 4 waits for the
+   data.
+2. **Criterion:** if hybrid F1 stays below llm-only, publishing the per-relation-type loss
+   report and the adjudicator evaluation meets the gate.
+3. **Baseline:** DeepSeek V4 Flash through OpenRouter, as in M1.
+4. **Publishing:** PyPI `textloom-kg`, GHCR images, GitHub Pages docs; each step confirmed
+   with the owner when it happens.
