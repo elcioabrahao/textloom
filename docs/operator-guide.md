@@ -36,6 +36,28 @@ mode and listed in the job report.
 With `TEXTLOOM_ENV=production` models are never downloaded at run time: run
 `textloom models download` when building the worker image (NFR-DEP-02).
 
+## Development stack
+
+`deploy/compose/docker-compose.yml` (ADR 0019) runs Postgres, an S3 store (SeaweedFS) seeded
+with the fixture corpus, Keycloak with the `textloom` dev realm, the server and a worker:
+
+```bash
+docker compose -f deploy/compose/docker-compose.yml up -d --build
+uv run pytest -m contract
+```
+
+| Service | Host address |
+| --- | --- |
+| MCP server | http://localhost:18000/mcp (`/healthz`, `/readyz`, `/metrics`) |
+| Keycloak | http://localhost:18080, realm `textloom` (agent `textloom-dev-agent`, user `curator`) |
+| S3 | http://localhost:18333, bucket `textloom-docs` |
+| Postgres | localhost:15432, database `textloom` |
+| Worker metrics | http://localhost:19464/metrics |
+
+All credentials in it are development values. For Lakeloom, see
+`docs/lakeloom-integration.md` §4. Install the `postgres` extra (`pg8000`) to use
+`TEXTLOOM_DATABASE_URL=postgresql+pg8000://...`.
+
 ## Environment
 
 | Variable | Default | Meaning |
@@ -44,6 +66,7 @@ With `TEXTLOOM_ENV=production` models are never downloaded at run time: run
 | `TEXTLOOM_DATABASE_URL` | `sqlite:////data/textloom.db` | State store (SQLite or PostgreSQL) |
 | `TEXTLOOM_CONFIG_FILE` | `/config/textloom.yaml` | The file below |
 | `TEXTLOOM_OIDC_ISSUER`, `TEXTLOOM_OIDC_AUDIENCE` | — | JWT validation for HTTP |
+| `TEXTLOOM_OIDC_JWKS_URL` | from discovery | JWKS URL when the issuer's public URL is not reachable from the server |
 | `TEXTLOOM_RESOURCE_URL` | — | Public URL of `/mcp` (RFC 9728 metadata); required with OIDC |
 | `TEXTLOOM_LAKELOOM_URL`, `TEXTLOOM_LAKELOOM_CLIENT_ID`, `TEXTLOOM_LAKELOOM_CLIENT_SECRET_FILE` | — | Lakeloom as agent principal |
 | `TEXTLOOM_CACHE_DIR` | `/data/cache` | Git checkouts of ontology releases |

@@ -91,8 +91,24 @@ class JwtTokenVerifier:
             expires_at=int(claims["exp"]),
             resource=self.audience,
             subject=str(claims["sub"]),
-            claims={k: v for k, v in claims.items() if k in ("iss", "act", "groups", "typ")},
+            claims={k: v for k, v in claims.items() if k in _KEPT_CLAIMS},
         )
+
+
+_KEPT_CLAIMS = ("iss", "act", "groups", "typ", "client_id", "gty")
+
+
+def is_human(subject: str | None, client_id: str, claims: dict[str, Any]) -> bool:
+    """A token issued to a person, not to a client (NFR-SEC-02: only people mark or approve).
+
+    Client-credentials tokens are agents: Keycloak adds a ``client_id`` claim to service-account
+    tokens (their ``sub`` is a service-account user, not the client id), Auth0 sets
+    ``gty=client-credentials``, other IdPs use the client id as ``sub``. A delegated token
+    (``act``) is an agent acting for someone.
+    """
+    if subject is None or subject == client_id or "act" in claims:
+        return False
+    return "client_id" not in claims and claims.get("gty") != "client-credentials"
 
 
 def current_principal() -> Principal:
@@ -100,9 +116,7 @@ def current_principal() -> Principal:
     token = get_access_token()
     if token is None:
         return LOCAL
-    claims = token.claims or {}
-    # An agent principal (client credentials) has no human subject distinct from the client.
-    human = token.subject is not None and token.subject != token.client_id and "act" not in claims
+    human = is_human(token.subject, token.client_id, token.claims or {})
     return Principal(
         id=token.subject or token.client_id, scopes=frozenset(token.scopes), human=human
     )

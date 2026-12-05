@@ -1,0 +1,9 @@
+{
+  "identities": [
+    {
+      "name": "textloom-dev",
+      "credentials": [{ "accessKey": "textloom-dev", "secretKey": "textloom-dev-secret-not-for-production" }],
+      "actions": ["Admin", "Read", "List", "Tagging", "Write"]
+    }
+  ]
+}

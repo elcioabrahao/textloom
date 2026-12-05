@@ -1,7 +1,7 @@
 """Subprocess entry point for parsing PDF/DOCX in isolation (NFR-SEC-04).
 
-``python -m textloom.stages.parse_worker REQUEST_JSON_PATH`` reads a request, applies memory
-limits where the OS supports them, parses, and prints one JSON object on stdout: either
+``python -m textloom.stages.parse_worker REQUEST_JSON_PATH`` reads a request, parses, and
+prints one JSON object on stdout (the parent enforces the timeout and memory limit): either
 ``{"ok": true, "document": {...}}`` or ``{"ok": false, "error": code, "message": ...}``.
 """
 
@@ -14,20 +14,8 @@ import sys
 from pathlib import Path
 
 
-def _limit_memory(megabytes: int) -> None:
-    try:
-        import resource
-
-        limit = megabytes * 1024 * 1024
-        resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
-    except (ImportError, ValueError, OSError):
-        # Not enforceable on this OS (e.g. macOS); the timeout still applies.
-        pass
-
-
 def main() -> int:
     request = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-    _limit_memory(int(request.get("memory_limit_mb", 2048)))
     logging.disable(logging.WARNING)
     try:
         from textloom.stages.parse_docling import parse_docling

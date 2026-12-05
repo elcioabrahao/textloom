@@ -180,6 +180,8 @@ class Settings(BaseSettings):
     config_file: Path = Path("/config/textloom.yaml")
     oidc_issuer: str | None = None
     oidc_audience: str | None = None
+    # JWKS URL when the issuer's public URL is not reachable from the server (containers).
+    oidc_jwks_url: str | None = None
     resource_url: str | None = None
     lakeloom_url: str | None = None
     lakeloom_client_id: str | None = None

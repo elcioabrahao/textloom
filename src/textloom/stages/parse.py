@@ -1,8 +1,10 @@
 """Parse stage (FR-DOC-03, FR-DOC-05, FR-DOC-08, NFR-SEC-04).
 
 TXT/MD are parsed in-process by pure Python. PDF/DOCX go to Docling in a separate process with
-a timeout and (where the OS supports it) a memory limit; a crash or timeout marks the document
-failed and never fails a job.
+a timeout and a memory limit on the child's resident memory (RSS), enforced by the parent; a
+crash, timeout or overrun marks the document failed and never fails a job. (An address-space
+limit, RLIMIT_AS, was tried first: Docling's native libraries reserve several GB of virtual
+memory they never touch, so it failed documents at random. ADR 0019.)
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar
@@ -81,6 +84,77 @@ def parse_bytes(
     return doc
 
 
+@dataclass
+class _Finished:
+    returncode: int | None
+    stdout: str
+    stderr: str
+    reason: str | None  # None, "timeout" or "memory"
+    peak_rss_mb: int
+
+
+def rss_mb(pid: int) -> int | None:
+    """Resident memory of a process in MB: /proc on Linux, ``ps`` elsewhere."""
+    status = Path(f"/proc/{pid}/status")
+    if status.exists():
+        try:
+            for line in status.read_text().splitlines():
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1]) // 1024
+        except OSError:
+            return None
+        return None
+    try:
+        out = subprocess.run(  # noqa: S603 - fixed argv
+            ["/bin/ps", "-o", "rss=", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        ).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return int(out) // 1024 if out.isdigit() else None
+
+
+def _run_watched(
+    argv: list[str],
+    *,
+    cwd: str,
+    env: dict[str, str],
+    timeout: float,
+    memory_limit_mb: int,
+    poll: float = 0.25,
+) -> _Finished:
+    """Run ``argv``; kill it when it passes ``timeout`` or its RSS passes the limit."""
+    proc = subprocess.Popen(  # noqa: S603 - fixed argv: this interpreter + our module
+        argv,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        cwd=cwd,
+        env=env,
+    )
+    deadline = time.monotonic() + timeout
+    peak = 0
+    reason: str | None = None
+    while True:
+        try:
+            out, err = proc.communicate(timeout=poll)
+            return _Finished(proc.returncode, out, err, None, peak)
+        except subprocess.TimeoutExpired:
+            pass
+        peak = max(peak, rss_mb(proc.pid) or 0)
+        if peak > memory_limit_mb:
+            reason = "memory"
+        elif time.monotonic() > deadline:
+            reason = "timeout"
+        if reason:
+            proc.kill()
+            out, err = proc.communicate()
+            return _Finished(proc.returncode, out, err, reason, peak)
+
+
 def _parse_isolated(
     data: bytes, *, uri: str, sha256: str, media_type: str, parsing: ParsingConfig
 ) -> ParsedDocument:
@@ -108,23 +182,27 @@ def _parse_isolated(
                 p for p in (_PKG_ROOT, os.environ.get("PYTHONPATH")) if p
             ),
         }
-        try:
-            proc = subprocess.run(  # noqa: S603 - fixed argv: this interpreter + our module
-                [sys.executable, "-m", "textloom.stages.parse_worker", str(req_path)],
-                capture_output=True,
-                text=True,
-                timeout=parsing.timeout_seconds,
-                check=False,
-                cwd=tmp,
-                env=env,
-            )
-        except subprocess.TimeoutExpired as exc:
+        proc = _run_watched(
+            [sys.executable, "-m", "textloom.stages.parse_worker", str(req_path)],
+            cwd=tmp,
+            env=env,
+            timeout=parsing.timeout_seconds,
+            memory_limit_mb=parsing.memory_limit_mb,
+        )
+        if proc.reason == "timeout":
             raise ParseFailedError(
                 f"parsing {uri} took longer than {parsing.timeout_seconds:.0f} s",
                 hint="The document may be very large or malformed; the operator can raise "
                 "parsing.timeout_seconds.",
                 details={"reason": "timeout"},
-            ) from exc
+            )
+        if proc.reason == "memory":
+            raise ParseFailedError(
+                f"parsing {uri} used more than {parsing.memory_limit_mb} MB of memory",
+                hint="The document may be very large or malformed; the operator can raise "
+                "parsing.memory_limit_mb.",
+                details={"reason": "memory", "peak_rss_mb": proc.peak_rss_mb},
+            )
     lines = [line for line in proc.stdout.splitlines() if line.startswith("{")]
     if proc.returncode != 0 or not lines:
         tail = proc.stderr.strip().splitlines()[-1:] if proc.stderr else []

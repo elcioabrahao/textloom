@@ -49,7 +49,10 @@ def build_server(services: Services, *, http: bool = False) -> MCPServer[Any]:
                 hint="Set it to the public URL of this MCP server (e.g. https://host/mcp).",
             )
         verifier = JwtTokenVerifier(
-            settings.oidc_issuer, settings.oidc_audience, settings.file_config.scope_groups
+            settings.oidc_issuer,
+            settings.oidc_audience,
+            settings.file_config.scope_groups,
+            jwks_url=settings.oidc_jwks_url,
         )
         auth = AuthSettings(
             issuer_url=settings.oidc_issuer,  # pyright: ignore[reportArgumentType]

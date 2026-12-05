@@ -342,3 +342,29 @@ async def test_submission_refuses_review_even_if_asked() -> None:
     async with fake.factory()() as client:
         with pytest.raises(ForbiddenError):
             await LakeloomSession(client, {}).call("review_proposal", {"proposal_id": "x"})
+
+
+async def test_fr_agt_04_lakeloom_nested_errors_keep_their_code() -> None:
+    """Lakeloom returns {"error": {"code", "message", "hint"}} (seen in the contract run)."""
+    from textloom.errors import ValidationError
+    from textloom.outputs.lakeloom_client import LakeloomSession
+
+    class _Client:
+        async def call_tool(self, name: str, args: dict[str, Any]) -> CallToolResult:
+            return CallToolResult(
+                content=[TextContent(type="text", text="Error `validation_error`: ...")],
+                structured_content={
+                    "error": {
+                        "code": "validation_error",
+                        "message": "description must not be null",
+                        "hint": "check the operations",
+                    }
+                },
+                is_error=True,
+            )
+
+    with pytest.raises(ValidationError) as err:
+        await LakeloomSession(_Client(), {}).call("propose_add_concepts", {})
+    assert err.value.details["lakeloom_error"] == "validation_error"
+    assert "description must not be null" in err.value.message
+    assert err.value.hint == "check the operations"

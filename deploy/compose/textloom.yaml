@@ -1,0 +1,32 @@
+# DEV ONLY: configuration used by deploy/compose/docker-compose.yml.
+buckets:
+  - name: sample-corpus
+    uri: s3://textloom-docs/cigars/
+    storage_options:                 # fsspec option -> env var holding the value
+      key: AWS_ACCESS_KEY_ID
+      secret: AWS_SECRET_ACCESS_KEY
+    storage_options_static:
+      endpoint_url: ${TEXTLOOM_S3_ENDPOINT}
+
+ontology_sources:
+  - name: cigars-file
+    kind: file
+    uri: file:///config/ontologies/cigars-2.1.0/ontology.ttl
+    shapes_uri: file:///config/ontologies/cigars-2.1.0/shapes.ttl
+  - name: cigars-lakeloom            # with the Lakeloom dev stack running (see README)
+    kind: lakeloom
+    model: cigars
+
+lakeloom:
+  mcp_url: ${TEXTLOOM_LAKELOOM_URL}
+  token_url: ${TEXTLOOM_LAKELOOM_TOKEN_URL}
+  default_model: cigars
+
+licences:
+  allow: [Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, CC-BY-4.0]
+  opt_in: []
+
+scope_groups:                        # Keycloak groups of the dev realm
+  curators: [textloom:read, textloom:review, textloom:submit]
+  data-team: [textloom:read, textloom:run]
+  textloom-admins: [textloom:read, textloom:run, textloom:review, textloom:submit, textloom:admin]

@@ -96,3 +96,14 @@ def test_production_http_without_auth_is_refused(make_settings: MakeSettings) ->
     settings.env = "production"
     with pytest.raises(ValidationError):
         build_server(Services.from_settings(settings), http=True)
+
+
+def test_nfr_sec_02_client_credentials_tokens_are_never_human() -> None:
+    from textloom.server.auth import is_human
+
+    # Keycloak service account: sub is a user id, azp the client, plus a client_id claim.
+    assert not is_human("9f1c-sa", "textloom-agent", {"client_id": "textloom-agent"})
+    assert not is_human("abc@clients", "abc", {"gty": "client-credentials"})  # Auth0
+    assert not is_human("textloom-agent", "textloom-agent", {})  # sub == client id
+    assert not is_human("u-1", "cli", {"act": {"sub": "agent"}})  # delegated
+    assert is_human("u-1", "textloom-cli", {"groups": ["curators"]})

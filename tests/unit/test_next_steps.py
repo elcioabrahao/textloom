@@ -179,6 +179,31 @@ def test_fr_gde_01_setup_steps_in_order() -> None:
     assert all(not s.actionable for s in nothing.steps)
 
 
+def test_fr_gde_04_create_workspace_suggests_the_newest_unused_corpus() -> None:
+    """Found in the compose smoke run: the hint after register_corpus named an older corpus."""
+    state = SetupState(
+        configured_sources=[{"name": "cigars", "kind": "file"}],
+        allowed_buckets=["file:///b/"],
+        loaded_sources=[OntologyState(source="cigars", kind="file", status="ok")],
+        corpora=[
+            CorpusState(id="c1", name="old", documents={"registered": 1}),
+            CorpusState(id="c2", name="used", documents={"registered": 1}),
+            CorpusState(id="c3", name="new", documents={"registered": 1}),
+        ],
+        workspaces=[{"id": "w", "name": "w", "corpus_id": "c2"}],
+    )
+    step = next(s for s in next_steps(None, state).steps if s.tool == "create_workspace")
+    assert step.args["corpus"] == "new"
+    all_used = state.model_copy(
+        update={
+            "workspaces": [
+                {"id": f"w{i}", "name": f"w{i}", "corpus_id": f"c{i}"} for i in (1, 2, 3)
+            ]
+        }
+    )
+    assert not any(s.tool == "create_workspace" for s in next_steps(None, all_used).steps)
+
+
 def _step(i: int, tier: int, actionable: bool, impact: str, effort: int, reach: int) -> Step:
     return Step(
         id=f"X{i:02d}",

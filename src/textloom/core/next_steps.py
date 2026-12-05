@@ -281,8 +281,12 @@ def setup_steps(state: SetupState) -> list[Step]:
                     actionable=False,
                 )
             )
-    if ok_sources and state.corpora:
-        corpus, source = state.corpora[0], ok_sources[0]
+    # The newest corpus without a workspace (corpora are listed oldest first), so the step
+    # after register_corpus is about the corpus just registered.
+    used = {w.get("corpus_id") for w in state.workspaces}
+    free = [c for c in state.corpora if c.id not in used]
+    if ok_sources and free:
+        corpus, source = free[-1], ok_sources[0]
         steps.append(
             Step(
                 id="S3-create-workspace",

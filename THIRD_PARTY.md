@@ -41,6 +41,9 @@ licences from the model card on Hugging Face. Re-verify when versions change.
 | Package | Extra | Version | Licence |
 | --- | --- | --- | --- |
 | nltk (Porter stemmer for benchmark metrics) | `eval` | 3.10.4 | Apache-2.0 |
+| pg8000 (Postgres driver; chosen over LGPL psycopg) | `postgres` | 1.31.8 | BSD-3-Clause |
+| scramp (pg8000 dependency) | `postgres` | 1.5.0 | MIT-0 |
+| asn1crypto (scramp dependency) | `postgres` | 1.5.1 | MIT |
 
 ## Libraries — cloud extra `textloom-kg[cloud]`
 
@@ -59,6 +62,19 @@ licences from the model card on Hugging Face. Re-verify when versions change.
 | hypothesis | MPL-2.0 (test-time only; not shipped) |
 | reportlab (fixture generation) | BSD-3-Clause |
 | python-docx (fixture generation; also a Docling dependency) | MIT |
+
+## Container images of the dev stack (`deploy/`, not distributed)
+
+Licences read on 2026-12-05 from each project's repository. Pulled at run time by Docker;
+Textloom does not redistribute them.
+
+| Image | Licence | Role |
+| --- | --- | --- |
+| `python:3.12.16-slim` | PSF-2.0 (Python), Debian packages under their own licences | base of the Textloom images |
+| `ghcr.io/astral-sh/uv:0.13.7` | MIT OR Apache-2.0 | build-time installer |
+| `postgres:16-alpine` | PostgreSQL License | state store |
+| `chrislusf/seaweedfs:4.50` | Apache-2.0 | S3-compatible object store (ADR 0019) |
+| `quay.io/keycloak/keycloak:26.8.2` | Apache-2.0 | OIDC issuer of the dev realm |
 
 ## Models (model registry: `src/textloom/models_registry.py`)
 

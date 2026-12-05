@@ -73,13 +73,40 @@ Text quoted from documents is untrusted; Lakeloom already renders such text as q
 5. A `textloom-agent` client in the dev realm (`deploy/compose/keycloak-realm.json`): same
    as `lakeloom-agent` (client credentials, default scopes `lakeloom:read lakeloom:propose`,
    audience mapper `audience-lakeloom`) and **no optional scopes**, so it can never obtain
-   `lakeloom:review`, `publish` or `admin`.
+   `lakeloom:review`, `publish` or `admin`. (Created in the running dev stack on 2026-12-05
+   by `scripts/dev/create_textloom_agent.py`; the realm file in Lakeloom still lacks it.)
+6. **Bug, blocks term candidates:** `propose_add_concepts` with a term that has no
+   `definition` fails: Lakeloom sends OpenMetadata a null `description` when it creates the
+   change set (`HTTP 400: query param description must not be null`), although `TermDraft`
+   documents `definition` as optional. Textloom never generates definitions (FR-CAN-05), so
+   every new-term candidate fails until Lakeloom sends an empty description (or a placeholder
+   that reviewers see). Found by the contract test
+   `tests/contract/test_lakeloom.py::test_fr_can_05_term_without_definition_becomes_a_draft`
+   (strict xfail; it will start failing when Lakeloom is fixed, as a reminder to drop the
+   marker). Verified 2026-12-05 against the running dev stack.
 
-Open these as issues on the Lakeloom repository (M2).
+Observed error format, for reference: a failing Lakeloom tool returns
+`{"error": {"code", "message", "hint"}}` in its structured content; Textloom maps
+`validation_error`, `conflict`, `not_found` and `forbidden` to its own `validation_error`
+and keeps Lakeloom's code in `details.lakeloom_error`.
+
+These are to be opened as issues on the Lakeloom repository (owner's decision, M2 item 14).
 
 ## 4. Running both locally
 
-The dev compose file offers a `lakeloom` profile that starts Lakeloom's own dev stack
-(OpenMetadata, Keycloak, Gitea) next to Textloom, MinIO and a sample corpus. Both servers use
-the same Keycloak realm; Textloom gets its own client (`textloom-agent`) with
-`lakeloom:propose`.
+Lakeloom runs as its own compose project (`../lakeloom/deploy/compose`); Textloom's dev stack
+(`deploy/compose`) reaches it through the host (`host.docker.internal:8000` for MCP and
+`:8180` for its Keycloak). Compose cannot start another project's file from a profile, so
+the two stacks are started separately (ADR 0019):
+
+```bash
+docker compose -f ../lakeloom/deploy/compose/docker-compose.yml up -d
+uv run python scripts/dev/create_textloom_agent.py          # once: textloom-agent client
+export TEXTLOOM_LAKELOOM_CLIENT_SECRET="$(cat ~/.config/textloom/lakeloom_client_secret)"
+docker compose -f deploy/compose/docker-compose.yml up -d --build
+uv run pytest -m contract                                    # S3, Keycloak, Postgres, Lakeloom
+```
+
+Textloom's own principals (people and agents calling Textloom) come from a separate dev realm,
+`textloom`, in Textloom's Keycloak (`deploy/compose/keycloak-realm.json`). The client Textloom
+uses to call Lakeloom (`textloom-agent`) lives in Lakeloom's realm.

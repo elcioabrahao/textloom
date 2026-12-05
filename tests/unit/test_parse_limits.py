@@ -72,3 +72,35 @@ def test_nfr_sec_04_parser_failure_is_contained() -> None:
     # Not a real PDF: the isolated parser fails, and the error is typed, not a crash.
     with pytest.raises((ParseFailedError, ValidationError)):
         _call(b"this is not a pdf", "application/pdf", ParseLimits(10**6, 10))
+
+
+def test_nfr_sec_04_memory_limit_is_on_resident_memory(tmp_path) -> None:
+    """The parent kills a child whose RSS passes the limit (RLIMIT_AS was unreliable)."""
+    import sys
+
+    hog = (
+        "import time; b = bytearray(400 * 1024 * 1024); "
+        "b[::4096] = b'x' * len(b[::4096]); time.sleep(30)"
+    )
+    r = parse_mod._run_watched(  # pyright: ignore[reportPrivateUsage]
+        [sys.executable, "-c", hog], cwd=str(tmp_path), env={}, timeout=20, memory_limit_mb=150
+    )
+    assert r.reason == "memory"
+    assert r.peak_rss_mb > 150
+    ok = parse_mod._run_watched(  # pyright: ignore[reportPrivateUsage]
+        [sys.executable, "-c", "print('{}')"],
+        cwd=str(tmp_path),
+        env={},
+        timeout=20,
+        memory_limit_mb=150,
+    )
+    assert ok.reason is None
+    assert ok.stdout.strip() == "{}"
+    slow = parse_mod._run_watched(  # pyright: ignore[reportPrivateUsage]
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        cwd=str(tmp_path),
+        env={},
+        timeout=1,
+        memory_limit_mb=1000,
+    )
+    assert slow.reason == "timeout"

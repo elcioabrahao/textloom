@@ -208,6 +208,12 @@ def list_workspaces(services: Services) -> list[dict[str, Any]]:
     with services.db.session() as s:
         rows = list(s.scalars(select(Workspace).order_by(Workspace.name)))
         return [
-            {"id": w.id, "name": w.name, "preset": w.preset, "ontology_source": w.ontology_source}
+            {
+                "id": w.id,
+                "name": w.name,
+                "preset": w.preset,
+                "ontology_source": w.ontology_source,
+                "corpus_id": w.corpus_id,
+            }
             for w in rows
         ]

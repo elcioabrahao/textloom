@@ -147,9 +147,14 @@ class LakeloomSession:
         data = dict(result.structured_content or {})
         if result.is_error:
             text = "".join(getattr(c, "text", "") for c in result.content)
-            code = str(data.get("error") or data.get("code") or "upstream_error")
-            message = str(data.get("message") or text)[:500]
-            hint = str(data.get("hint") or "See Lakeloom's message.")
+            # Lakeloom nests its typed error: {"error": {"code", "message", "hint"}}.
+            err: object = data.get("error")
+            body = cast(dict[str, Any], err) if isinstance(err, dict) else data
+            code = str(
+                body.get("code") or (err if isinstance(err, str) else "") or "upstream_error"
+            )
+            message = str(body.get("message") or text)[:500]
+            hint = str(body.get("hint") or "See Lakeloom's message.")
             if code in ("validation_error", "conflict", "not_found", "forbidden"):
                 raise ValidationError(
                     f"Lakeloom refused {key}: {message}",
