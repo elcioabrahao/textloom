@@ -441,27 +441,29 @@ uv run textloom bench format-loss --subset ci     # PDF/DOCX layouts against pla
 uv run textloom bench redfm --subset ci           # ten languages, natively written text
 ```
 
-Results on the CI subset (203 sentences, 2026-12-05):
+Results for release 0.1.0, full Text2KGBench test sets (6,076 sentences, 29 ontologies,
+2026-12-06):
 
-| System | F1 | Notes |
-| --- | --- | --- |
-| `rules` | 0.060 | spaCy and ontology labels only |
-| `hybrid` (balanced preset) | 0.111 | Strict domain/range; the default |
-| `hybrid-soft` | 0.209 | `domain_range: soft`; out-of-domain facts go to review |
-| `hybrid-soft` + typed adjudicator (Jev) | 0.200 | Best recall (0.247); US$0.22 per 1,000 sentences |
-| `llm-only` (DeepSeek V4 Flash) | 0.420 | US$0.05 per 1,000 sentences; output not typed or validated |
+| System | F1 | Conformance | Obj. halluc. | Notes |
+| --- | --- | --- | --- | --- |
+| `rules` | 0.031 | 1.000 | 0.008 | spaCy and ontology labels only |
+| `hybrid` (balanced preset) | 0.121 | 1.000 | 0.011 | Strict domain/range; the default; no LLM |
+| `hybrid-soft` | 0.192 | 1.000 | 0.017 | `domain_range: soft`; out-of-domain facts go to review |
+| `hybrid` + adjudicator (Jev) | 0.116 | 1.000 | 0.011 | US$0.025 per 1,000 sentences |
+| `llm-only` (DeepSeek V4 Flash) | 0.388 | 0.990 | 0.081 | US$0.04 per 1,000 sentences; output not typed or validated |
 
 The hybrid pipeline does not yet reach LLM-only F1. Most of the gap is relations that no
 extractor proposes; many DBpedia-WebNLG gold triples also break their own ontology's
 domain/range. The Text2KGBench-LettrIA revision, the release target, is pending. Rendering the
 sentences as PDF or DOCX costs at most 0.015 F1 (DOCX tables).
 
-In other languages (RED^fm, natively written text; CI subset, F1): de 0.300, es 0.157,
-fr 0.128, zh 0.059, ar 0.038, it 0.020 (en 0.221 on the same benchmark); silver ru 0.146,
-uk 0.118, hi 0.042. That is 13-65 % of llm-only on the same passages (details in
-[results](docs/benchmarks/results/2026-12-05-ci-multilingual.md)). Details:
-[docs/benchmarks](docs/benchmarks/README.md) and
-[results](docs/benchmarks/results/).
+In other languages (RED^fm, natively written text, full test sets, F1): de 0.194, en 0.162,
+es 0.160, fr 0.153, it 0.097, ar 0.055, zh 0.033 (gold mean 0.122, 32 % of llm-only's 0.377);
+silver uk 0.208, ru 0.089, hi 0.025.
+
+Published systems trained on these benchmarks reach F1 0.5–0.65; zero-shot LLM baselines
+0.25–0.35. The [0.1.0 report](docs/benchmarks/results/0.1.0.md) compares them, with caveats.
+Details: [docs/benchmarks](docs/benchmarks/README.md) and [results](docs/benchmarks/results/).
 
 ## Design principles
 

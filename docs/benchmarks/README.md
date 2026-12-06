@@ -90,6 +90,7 @@ On Text2KGBench-LettrIA: hybrid F1 ≥ best llm-only F1 in the same harness, con
   TypeSafe Jev (ADR 0015).
 - [`results/0.1.0.md`](results/0.1.0.md): release 0.1.0, full Text2KGBench (6,076
   sentences) and full RED^fm, with a comparison against published systems on the same
-  benchmarks. Detail: [`results/0.1.0-text2kgbench.md`](results/0.1.0-text2kgbench.md).
+  benchmarks. Detail: [`results/0.1.0-text2kgbench.md`](results/0.1.0-text2kgbench.md),
+  [`results/0.1.0-redfm.md`](results/0.1.0-redfm.md).
 - [`results/ci-baseline.json`](results/ci-baseline.json): F1 baseline of the deterministic
   systems for the CI regression gate (fails on a drop above 2 points).
