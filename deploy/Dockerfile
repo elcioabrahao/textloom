@@ -9,7 +9,7 @@
 # CPU workers use CPU PyTorch (ADR 0020); the GPU worker swaps in the CUDA 13 build pinned in
 # deploy/gpu-torch.txt and needs an NVIDIA driver that supports CUDA 13 (R580 or later).
 
-FROM ghcr.io/astral-sh/uv:0.13.7 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.13 AS uv
 
 FROM python:3.12.16-slim AS base
 # The repository URL comes from CI (github.server_url/github.repository).
