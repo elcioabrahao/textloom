@@ -1,17 +1,24 @@
 [project]
 name = "textloom-kg"
-version = "0.0.1"
+version = "0.1.0"
 description = "Ontology-guided knowledge extraction from documents, served over MCP with a guided workflow."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.12"
 authors = [{ name = "Elcio Abrahão" }]
+keywords = ["ontology", "knowledge-graph", "information-extraction", "mcp", "nlp", "skos"]
 classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Information Technology",
+    "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Topic :: Text Processing :: Linguistic",
 ]
+
 dependencies = [
     "mcp>=2.3,<3",
     "pydantic>=2.14,<3",
@@ -31,6 +38,13 @@ dependencies = [
     # preview (BSD-3-Clause; ADR 0028).
     "py3langid==0.4.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/elcioabrahao/textloom"
+Documentation = "https://github.com/elcioabrahao/textloom#readme"
+Source = "https://github.com/elcioabrahao/textloom"
+Issues = "https://github.com/elcioabrahao/textloom/issues"
+Changelog = "https://github.com/elcioabrahao/textloom/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 # Heavy NLP dependencies: only the worker needs them (TC-12).
