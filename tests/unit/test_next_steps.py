@@ -48,6 +48,7 @@ def ws(**kw: Any) -> WorkspaceState:
         ),
         # The language question is answered (English only); G15 has its own tests.
         "languages": LanguageState(multilingual=False),
+        "deliver_to": "local",
     }
     base.update(kw)
     return WorkspaceState(**base)

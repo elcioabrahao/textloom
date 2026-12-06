@@ -36,6 +36,7 @@ from textloom.ontology.loaders import describe_source
 from textloom.server.auth import require_scope
 from textloom.server.results import ok, typed_errors
 from textloom.state.models import (
+    AuditEntry,
     BenchmarkRun,
     Corpus,
     Document,
@@ -224,7 +225,27 @@ def gather_workspace(services: Services, ref: str) -> WorkspaceState:
             release=row.release if row else None,
             latest_release=row.latest_release if row else None,
             languages=_language_state(s, ws, corpus, row),
+            deliver_to=ws.overrides.get("options", {}).get("deliver_to"),
+            lakeloom_available=services.settings.lakeloom_configured,
+            exported_jobs=_exported_jobs(s, ws.id),
         )
+
+
+def _exported_jobs(s: Any, ws_id: str) -> list[str]:
+    """Jobs whose facts were exported (audit log of export_results; ADR 0029)."""
+    out: list[str] = []
+    for e in s.scalars(
+        select(AuditEntry)
+        .where(AuditEntry.action == "export_results")
+        .order_by(AuditEntry.id.desc())
+        .limit(200)
+    ):
+        d = cast(dict[str, Any], e.details or {})
+        if d.get("workspace") == ws_id and d.get("what") == "facts" and d.get("job"):
+            job = str(d["job"])
+            if job not in out:
+                out.append(job)
+    return out
 
 
 def _language_state(s: Any, ws: Any, corpus: Any, row: Any) -> LanguageState:
@@ -291,6 +312,7 @@ def _review_state(services: Services, ws_id: str) -> ReviewState:
         unmarked=r["unmarked"],
         accepted_unsubmitted=r["accepted_unsubmitted"],
         marks=r["marks"],
+        facts_pending=r.get("facts_pending"),
     )
 
 

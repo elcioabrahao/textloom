@@ -3,7 +3,8 @@
 Lakeloom imports RDF, not CSV, so the CSV follows the columns of Lakeloom's own
 ``glossary.csv`` deliverable (term, definition, synonyms, scope_note, broader, related) with
 Textloom's columns appended (candidate id, kind, stage, mark, support, confidence, evidence).
-Multi-valued cells use "; " like Lakeloom. Definitions stay empty (FR-CAN-05).
+Multi-valued cells use "; " like Lakeloom. Definitions stay empty (FR-CAN-05). Cells that
+a spreadsheet would read as formulas are neutralised (``outputs/tables.safe_cell``).
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ import json
 from textloom.core import review
 from textloom.core.services import Services
 from textloom.core.workspaces import get_workspace_row
+from textloom.outputs.tables import safe_cell
 
 HEADER = [
     "term",
@@ -68,22 +70,21 @@ def candidates_csv(services: Services, workspace: str) -> str:
     for c in cands:
         ev = "; ".join(f"{e.document}#page={e.page};chars={e.start}-{e.end}" for e in c.evidence)
         term = c.label if c.kind in ("term", "broader") and not c.concept else _short(c.concept)
-        w.writerow(
-            [
-                term,
-                "",
-                c.label if c.kind == "synonym" else "",
-                "",
-                _short(c.parent) if c.kind in ("term", "broader") else "",
-                _short(c.other) if c.kind == "related" else "",
-                c.key,
-                c.kind,
-                c.stage,
-                marks[c.key].mark if c.key in marks else "",
-                c.support_documents,
-                c.occurrences,
-                c.confidence,
-                ev,
-            ]
-        )
+        row: list[object] = [
+            term,
+            "",
+            c.label if c.kind == "synonym" else "",
+            "",
+            _short(c.parent) if c.kind in ("term", "broader") else "",
+            _short(c.other) if c.kind == "related" else "",
+            c.key,
+            c.kind,
+            c.stage,
+            marks[c.key].mark if c.key in marks else "",
+            c.support_documents,
+            c.occurrences,
+            c.confidence,
+            ev,
+        ]
+        w.writerow([safe_cell(v) for v in row])
     return buf.getvalue()

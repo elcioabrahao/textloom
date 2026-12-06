@@ -38,6 +38,7 @@ WORKSPACE_OPTIONS: dict[str, tuple[Any, ...]] = {
     "label_language": ("text", "english"),  # ADR 0028
     "multilingual": (True, False),  # the user's answer to the guide's language question
     "detect_languages_first": (True, False),  # survey languages before extracting
+    "deliver_to": ("lakeloom", "local"),  # the user's answer to the delivery question (ADR 0029)
 }
 PIPELINE_OPTIONS = ("domain_range", "adjudicate_pairs", "label_language")
 

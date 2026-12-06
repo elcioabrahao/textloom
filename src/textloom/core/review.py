@@ -104,7 +104,10 @@ def review_state(services: Services, workspace: str) -> dict[str, Any]:
                 "unmarked": 0,
                 "accepted_unsubmitted": 0,
                 "marks": {},
+                "facts_pending": 0,
             }
+        from textloom.core.delivery import pending_facts
+
         cands = job_candidates(s, job.id)
         marks = current_marks(s, ws.id)
         subs = submitted_keys(s, ws.id)
@@ -118,6 +121,7 @@ def review_state(services: Services, workspace: str) -> dict[str, Any]:
             "unmarked": by_mark.get("unmarked", 0),
             "accepted_unsubmitted": sum(1 for c in accepted if c.key not in subs),
             "marks": dict(by_mark),
+            "facts_pending": pending_facts(s, ws.id, job.id),
         }
 
 

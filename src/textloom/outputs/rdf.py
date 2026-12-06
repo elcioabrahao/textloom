@@ -6,6 +6,7 @@ Valid facts are asserted as plain triples. Every exported fact, valid or not, al
 document with a ``TextPositionSelector`` (character offsets) and a ``TextQuoteSelector``
 (exact text, prefix, suffix). The annotation is ``prov:wasGeneratedBy`` the job activity and
 ``prov:wasDerivedFrom`` the document. The activity records the models used and their licences.
+A person's decision on a fact (ADR 0029) is ``tl:reviewDecision``.
 """
 
 from __future__ import annotations
@@ -44,6 +45,7 @@ def facts_graph(
     profile_hash: str,
     models: list[dict[str, Any]] | None = None,
     include: tuple[str, ...] = ("valid",),
+    decisions: dict[str, str] | None = None,
 ) -> Graph:
     g = Graph()
     for prefix, ns in (("oa", OA), ("prov", PROV), ("tl", TL)):
@@ -83,6 +85,8 @@ def facts_graph(
             g.add((ann, TL.violatedRule, Literal(f.violated_rule)))
         if f.ai_adjudicated:
             g.add((ann, TL.aiAdjudicated, Literal(True)))
+        if decisions and f.id in decisions:  # a person decided (ADR 0029)
+            g.add((ann, TL.reviewDecision, Literal(decisions[f.id])))
         for i, ev in enumerate(f.evidence):
             doc = URIRef(ev.document)
             target = URIRef(f"urn:textloom:fact:{f.id}#target-{i}")

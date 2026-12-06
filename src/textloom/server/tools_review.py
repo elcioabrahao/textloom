@@ -1,9 +1,12 @@
-"""Candidate review and Lakeloom submission tools (FR-CAN-04..06, FR-OUT-03..05).
+"""Review and delivery tools (FR-CAN-04..06, FR-OUT-03..05, FR-OUT-08..10, FR-VAL-04; ADR 0029).
 
-``mark_candidates`` needs a human principal (NFR-SEC-02). ``submit_to_lakeloom`` creates
-draft proposals in Lakeloom as the agent principal, with the two-call confirm pattern; it
-submits them for review only when ``submit`` is true and the user agreed. Textloom never
-approves. Candidate labels and passages are document text: quoted, untrusted (FR-AGT-05).
+``mark_candidates`` and ``mark_facts`` need a human principal (NFR-SEC-02). Accepted
+candidates go either to Lakeloom or, with ``deliver_candidates_locally``, to an ontology
+patch in SKOS/Turtle and the workspace's local synonyms, without Lakeloom.
+``submit_to_lakeloom`` creates draft proposals in Lakeloom as the agent principal, with the
+two-call confirm pattern; it submits them for review only when ``submit`` is true and the
+user agreed. Textloom never approves. Candidate labels and passages are document text:
+quoted, untrusted (FR-AGT-05).
 """
 
 from __future__ import annotations
@@ -13,7 +16,7 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 from mcp_types import CallToolResult, ToolAnnotations
 
-from textloom.core import confirm, review, submission
+from textloom.core import confirm, delivery, review, submission
 from textloom.core.services import Services
 from textloom.core.workspaces import get_workspace_row
 from textloom.errors import NotFoundError, ValidationError
@@ -218,6 +221,117 @@ def register(server: MCPServer[Any], services: Services) -> None:
         return ok(md, res, hint_after(services, workspace))
 
     @server.tool(
+        name="mark_facts",
+        title="Record decisions on facts",
+        description=(
+            "Record the specialist's decisions on facts, typically those flagged needs_review: "
+            "`marks` is a list of {fact, mark, reason} with mark accepted (the fact becomes "
+            "valid) or rejected (reason required; the fact leaves exports). `fact` is the "
+            "`id` from list_facts. Only a human principal may decide. Decisions stay with the "
+            "workspace across jobs. Ask the user for each decision; never decide for them. "
+            "Side effects: local state."
+        ),
+        annotations=ToolAnnotations(
+            read_only_hint=False,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=False,
+        ),
+    )
+    @typed_errors
+    async def mark_facts(workspace: str, marks: list[dict[str, Any]]) -> CallToolResult:
+        require_scope("textloom:review")
+        p = current_principal()
+        res = delivery.mark_facts(services, workspace, marks, p.id, p.human)
+        return ok(
+            f"Recorded {res['marked']} decision(s); {res['needs_review_left']} fact(s) still "
+            "need a decision.",
+            res,
+            hint_after(services, workspace),
+        )
+
+    @server.tool(
+        name="deliver_candidates_locally",
+        title="Deliver accepted candidates without Lakeloom",
+        description=(
+            "For workspaces that deliver locally: write the accepted, not yet delivered "
+            "candidates (new terms, synonyms, broader and related links) as an ontology patch "
+            "in SKOS/Turtle, with the source passage of each change, to an export destination "
+            "(`local` by default), and, with `apply_synonyms` (default true), add the accepted "
+            "synonyms to this workspace's local synonyms so the next run uses them. The patch "
+            "is merged into the ontology by its owner, in any editor or repository. Two calls: "
+            "the first returns the plan and a confirm_token. Side effects: writes a file; "
+            "changes the workspace's profile when synonyms are applied."
+        ),
+        annotations=ToolAnnotations(
+            read_only_hint=False,
+            destructive_hint=False,
+            idempotent_hint=False,
+            open_world_hint=True,
+        ),
+    )
+    @typed_errors
+    async def deliver_candidates_locally(
+        workspace: str,
+        destination: str = "local",
+        apply_synonyms: bool = True,
+        confirm_token: str | None = None,
+    ) -> CallToolResult:
+        principal = require_scope("textloom:submit")
+        dest = delivery.destination(services, destination)
+        plan = delivery.build_local_plan(services, workspace)
+        if not plan.candidates:
+            raise ValidationError(
+                "there are no accepted candidates waiting to be delivered",
+                hint="Review candidates first (review_candidates prompt).",
+            )
+        target = delivery.target_uri(dest, plan.workspace_id, f"{plan.job_id}-ontology-patch.ttl")
+        args = {
+            "workspace": plan.workspace_id,
+            "destination": destination,
+            "apply_synonyms": apply_synonyms,
+        }
+        fingerprint = {"keys": plan.keys, "job": plan.job_id}
+        sm = plan.summary()
+        if confirm_token is None:
+            token = confirm.issue("deliver_candidates_locally", args, fingerprint)
+            kinds = ", ".join(f"{n} {k}" for k, n in sm["by_kind"].items())
+            md = (
+                f"Plan: an ontology patch with {sm['candidates']} accepted candidate(s) "
+                f"({kinds}) to {target}"
+                + (
+                    f"; {sm['synonyms']} synonym(s) added to this workspace's local synonyms "
+                    "(the next run uses them; preview again first)"
+                    if apply_synonyms and sm["synonyms"]
+                    else ""
+                )
+                + ". Ask the user, then call again with confirm_token."
+            )
+            return ok(
+                md,
+                {"preview": {**sm, "target": target}, "confirm_token": token, "confirmed": False},
+            )
+        confirm.verify(confirm_token, "deliver_candidates_locally", args, fingerprint)
+        res = await delivery.deliver_locally(
+            services,
+            workspace,
+            plan,
+            dest=dest,
+            apply_synonyms=apply_synonyms,
+            principal=principal.id,
+        )
+        md = (
+            f"Wrote the ontology patch ({res['candidates']} change(s)) to {res['target']}."
+            + (
+                f" Added {res['synonyms_applied']} synonym(s) to this workspace."
+                if res["synonyms_applied"]
+                else ""
+            )
+            + " Whoever maintains the ontology merges the patch into it."
+        )
+        return ok(md, {**res, "confirmed": True}, hint_after(services, workspace))
+
+    @server.tool(
         name="get_submissions",
         title="Lakeloom proposals from this workspace",
         description=(
@@ -271,6 +385,8 @@ def register(server: MCPServer[Any], services: Services) -> None:
         list_candidates,
         mark_candidates,
         submit_to_lakeloom,
+        mark_facts,
+        deliver_candidates_locally,
         get_submissions,
         candidates_json,
         md_quote,

@@ -195,7 +195,7 @@ def m2(
 ) -> tuple[MCPServer[Any], Services, FakeLakeloom]:
     settings = make_settings(
         default_preset="precise",
-        lakeloom={"default_model": "cigars"},
+        lakeloom={"default_model": "cigars", "mcp_url": "http://lakeloom.test/mcp"},
         exports=[{"name": "local", "uri": f"file://{tmp_path}/exports"}],
     )
     settings.model_cache = Path.home() / ".cache/textloom/models"
@@ -266,6 +266,11 @@ async def test_m2_exit_gate_flow_to_maintain(
         await call(client, "mark_candidates", {"workspace": "w", "marks": marks})
         g = await call(client, "get_next_steps", {"workspace": "w"})
         assert g["stage"] == "submit"
+        assert not any(s["signal"] == "G5" for s in g["steps"])  # ask where results go first
+        ask = next(s for s in g["steps"] if s["id"] == "G16-ask-delivery")
+        assert ask["args"]["options"] == {"deliver_to": "lakeloom"}  # Lakeloom is configured
+        await call(client, "update_workspace", ask["args"])
+        g = await call(client, "get_next_steps", {"workspace": "w"})
         step = next(s for s in g["steps"] if s["signal"] == "G5")
         assert step["args"] == {"workspace": "w", "model": "cigars"}
 

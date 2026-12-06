@@ -4,7 +4,8 @@ Everything here is pure: functions of a gathered state, no I/O, deterministic. G
 lives in ``server/tools_guide.py``. Each detector is a separate function returning zero or
 more :class:`Step`; thresholds come from :class:`GuideThresholds` (defaults below).
 
-M0 signals: G1, G2, G10, G11 plus the setup steps. Later milestones add G3-G9 and G12-G14.
+M0 signals: G1, G2, G10, G11 plus the setup steps. Later milestones add G3-G9 and G12-G16
+(G15 languages, ADR 0028; G16 where results go, ADR 0029).
 
 Threshold defaults (FR-GDE-09), configured under ``guide:`` in the config file:
 
@@ -109,6 +110,8 @@ class ReviewState(_M):
     unmarked: int = 0
     accepted_unsubmitted: int = 0
     marks: dict[str, int] = Field(default_factory=dict[str, int])
+    #: Facts flagged needs_review that nobody has decided on (mark_facts; ADR 0029).
+    facts_pending: int | None = None
 
 
 class SubmissionState(_M):
@@ -155,6 +158,12 @@ class WorkspaceState(_M):
     release: str | None = None
     latest_release: str | None = None
     languages: LanguageState = Field(default_factory=LanguageState)
+    #: The user's answer to the delivery question (G16): "lakeloom", "local" or None.
+    deliver_to: str | None = None
+    #: A Lakeloom endpoint is configured on this server.
+    lakeloom_available: bool = False
+    #: Jobs whose facts were exported (any format), most recent first.
+    exported_jobs: list[str] = Field(default_factory=list[str])
 
     @property
     def current_job(self) -> JobState | None:
@@ -189,6 +198,16 @@ class GuideResult(_M):
 # --------------------------------------------------------------------------- stage
 
 
+def pending_facts(ws: WorkspaceState) -> int:
+    """Facts flagged needs_review without a person's decision."""
+    j = ws.current_job
+    if j is None:
+        return 0
+    if ws.review is not None and ws.review.facts_pending is not None:
+        return ws.review.facts_pending
+    return j.facts.get("needs_review", 0)
+
+
 def needs_preview(ws: WorkspaceState) -> bool:
     """No preview since the last profile or pipeline change (compared by hash)."""
     return (ws.last_preview_profile_hash, ws.last_preview_pipeline_hash) != (
@@ -209,7 +228,7 @@ def detect_stage(ws: WorkspaceState | None) -> Stage:
     if job is None or job.status == "failed":
         return "extract"
     rv = ws.review
-    if job.facts.get("needs_review", 0) > 0 or (rv is not None and rv.unmarked > 0):
+    if pending_facts(ws) > 0 or (rv is not None and rv.unmarked > 0):
         return "review"
     waiting = any(s.status in ("draft", "submitted", "changes_requested") for s in ws.submissions)
     if (rv is not None and rv.accepted_unsubmitted > 0) or waiting:
@@ -683,10 +702,9 @@ def detect_g4(ws: WorkspaceState, _t: GuideThresholds) -> list[Step]:
 
 
 def detect_g7_facts(ws: WorkspaceState, _t: GuideThresholds) -> list[Step]:
-    """G7, facts part (tier 2): facts flagged ``needs_review``. Candidates join in M2."""
-    j = ws.current_job
-    n = j.facts.get("needs_review", 0) if j else 0
-    if not j or n == 0:
+    """G7, facts part (tier 2): facts flagged ``needs_review`` without a decision."""
+    n = pending_facts(ws)
+    if n == 0:
         return []
     return [
         Step(
@@ -695,7 +713,8 @@ def detect_g7_facts(ws: WorkspaceState, _t: GuideThresholds) -> list[Step]:
             title="Some facts need a human decision",
             why=(
                 "The extractors disagreed or were not confident enough. A specialist "
-                "should look at the evidence and decide."
+                "looks at the evidence (get_evidence) and decides with mark_facts: accepted "
+                "facts become valid and are exported, rejected ones are left out."
             ),
             tier=2,
             impact="high",
@@ -721,8 +740,8 @@ def detect_g7_candidates(ws: WorkspaceState, _t: GuideThresholds) -> list[Step]:
             title="Review the new terms and synonyms found in the documents",
             why=(
                 "Each suggestion comes with the passages it was found in. A specialist "
-                "accepts, rejects (with a reason) or defers it; accepted ones can go to "
-                "Lakeloom as proposals."
+                "accepts, rejects (with a reason) or defers it; accepted ones go to "
+                "Lakeloom as proposals or into an ontology patch, as the user chose."
             ),
             tier=2,
             impact="high",
@@ -737,10 +756,56 @@ def detect_g7_candidates(ws: WorkspaceState, _t: GuideThresholds) -> list[Step]:
 
 
 def detect_g5(ws: WorkspaceState, _t: GuideThresholds) -> list[Step]:
-    """G5 (tier 2): accepted candidates not yet sent to Lakeloom."""
+    """G5 (tier 2): accepted candidates not yet delivered, where the user chose (G16):
+    Lakeloom drafts, or locally an ontology patch plus the workspace's local synonyms.
+    Nothing is proposed before the user has answered the delivery question."""
     rv = ws.review
-    if rv is None or rv.accepted_unsubmitted == 0:
+    if rv is None or rv.accepted_unsubmitted == 0 or ws.deliver_to is None:
         return []
+    n = rv.accepted_unsubmitted
+    evidence: dict[str, Any] = {"accepted_unsubmitted": n}
+    if ws.deliver_to == "local":
+        return [
+            Step(
+                id="G5-deliver-locally",
+                signal="G5",
+                title="Deliver the accepted suggestions as an ontology patch",
+                why=(
+                    "Textloom writes them as a SKOS/Turtle patch, with the source passage of "
+                    "each change, for whoever maintains the ontology to merge; accepted "
+                    "synonyms are also added to this workspace so the next run uses them."
+                ),
+                tier=2,
+                impact="high",
+                effort=1,
+                who="submit",
+                reach=n,
+                tool="deliver_candidates_locally",
+                args={"workspace": ws.name},
+                evidence=evidence,
+            )
+        ]
+    if not ws.lakeloom_available:
+        return [
+            Step(
+                id="G5-lakeloom-missing",
+                signal="G5",
+                title="Lakeloom is not configured: deliver locally, or ask the operator",
+                why=(
+                    "The user chose Lakeloom, but this server has no Lakeloom endpoint. Ask "
+                    "the user whether to deliver locally instead (an ontology patch and the "
+                    "workspace's local synonyms), or ask the operator to configure Lakeloom."
+                ),
+                tier=2,
+                impact="high",
+                effort=1,
+                who="run",
+                reach=n,
+                tool="update_workspace",
+                args={"workspace": ws.name, "options": {"deliver_to": "local"}},
+                evidence=evidence,
+            )
+        ]
     args: dict[str, Any] = {"workspace": ws.name}
     if ws.lakeloom_model:
         args["model"] = ws.lakeloom_model
@@ -757,10 +822,10 @@ def detect_g5(ws: WorkspaceState, _t: GuideThresholds) -> list[Step]:
             impact="high",
             effort=1,
             who="submit",
-            reach=rv.accepted_unsubmitted,
+            reach=n,
             tool="submit_to_lakeloom",
             args=args,
-            evidence={"accepted_unsubmitted": rv.accepted_unsubmitted},
+            evidence=evidence,
         )
     ]
 
@@ -1168,6 +1233,92 @@ def detect_g15(ws: WorkspaceState, t: GuideThresholds) -> list[Step]:
     return steps
 
 
+def detect_g16(ws: WorkspaceState, _t: GuideThresholds) -> list[Step]:
+    """G16 (ADR 0029): where the results go.
+
+    - ask: the user has not said whether the reviewed vocabulary goes to Lakeloom or stays
+      local (an ontology patch, local synonyms) with results exported in standard formats.
+      Tier 3 during setup, tier 2 once a job has results;
+    - export facts (tier 2): the current job has valid facts that were never exported.
+      Facts never go to Lakeloom (it governs the model, not the facts), so this step shows
+      for both answers.
+    """
+    if ws.ontology.status != "ok" or ws.corpus is None or ws.corpus.usable == 0:
+        return []
+    steps: list[Step] = []
+    job = ws.current_job
+    has_results = job is not None and job.status in ("succeeded", "partial")
+    if ws.deliver_to is None:
+        suggestion = "lakeloom" if ws.lakeloom_available else "local"
+        lakeloom_note = (
+            "Lakeloom is configured on this server."
+            if ws.lakeloom_available
+            else "Lakeloom is not configured on this server, so local is the only choice "
+            "that works now."
+        )
+        steps.append(
+            Step(
+                id="G16-ask-delivery",
+                signal="G16",
+                title="Ask where the results should go: Lakeloom or local files",
+                why=(
+                    "Ask the user: should new terms and synonyms accepted in review be sent "
+                    "to Lakeloom as draft proposals (a reviewer approves them there), or be "
+                    "delivered locally without Lakeloom, as an ontology patch (SKOS/Turtle) "
+                    "and synonyms applied to this workspace? Either way, facts are exported "
+                    "in standard formats (Turtle, JSON-LD, CSV) and the job report in "
+                    f"Markdown. {lakeloom_note} Record the answer with update_workspace "
+                    "(options.deliver_to)."
+                ),
+                tier=2 if has_results else 3,
+                impact="high",
+                effort=1,
+                who="run",
+                reach=max(1, job.facts.get("valid", 0)) if job else 1,
+                tool="update_workspace",
+                args={"workspace": ws.name, "options": {"deliver_to": suggestion}},
+                evidence={"lakeloom_available": ws.lakeloom_available},
+            )
+        )
+        return steps
+    valid = job.facts.get("valid", 0) if job else 0
+    if job is not None and has_results and valid > 0 and job.id not in ws.exported_jobs:
+        pending = pending_facts(ws)
+        steps.append(
+            Step(
+                id="G16-export-facts",
+                signal="G16",
+                title="Export the facts in standard formats",
+                why=(
+                    "Write the facts with their evidence where people and tools can use them: "
+                    "CSV for spreadsheets (one row per fact, with the source passage), Turtle "
+                    "or JSON-LD for a knowledge graph, and the job report in Markdown "
+                    "(export_results, what=report). Ask the user which formats."
+                    + (
+                        f" {pending} fact(s) still wait for a decision; they are left out "
+                        "until someone decides."
+                        if pending
+                        else ""
+                    )
+                ),
+                tier=2,
+                impact="high" if ws.deliver_to == "local" else "medium",
+                effort=1,
+                who="run",
+                reach=valid,
+                tool="export_results",
+                args={
+                    "workspace": ws.name,
+                    "destination": "local",
+                    "what": "facts",
+                    "format": "csv",
+                },
+                evidence={"valid_facts": valid, "needs_review_pending": pending},
+            )
+        )
+    return steps
+
+
 DETECTORS: tuple[Detector, ...] = (
     detect_g1,
     detect_g2,
@@ -1186,6 +1337,7 @@ DETECTORS: tuple[Detector, ...] = (
     detect_g13,
     detect_g14,
     detect_g15,
+    detect_g16,
 )
 
 
@@ -1226,6 +1378,10 @@ def _has_candidates(ws: WorkspaceState | None) -> bool:
     return ws is not None and ws.review is not None and ws.review.candidates > 0
 
 
+def _has_accepted(ws: WorkspaceState | None) -> bool:
+    return ws is not None and ws.review is not None and ws.review.marks.get("accepted", 0) > 0
+
+
 def _review_status(ws: WorkspaceState | None) -> Literal["ready", "partial", "unavailable"]:
     rv = ws.review if ws is not None else None
     if rv is None or not rv.candidates or rv.unmarked == rv.candidates:
@@ -1263,7 +1419,7 @@ def deliverables(ws: WorkspaceState | None) -> list[Deliverable]:
         ),
         Deliverable(
             id="facts-graph",
-            title="Facts with evidence (Turtle / JSON-LD)",
+            title="Facts with evidence (Turtle / JSON-LD / CSV)",
             status=("ready" if job.status == "succeeded" else "partial")
             if finished and job
             else "unavailable",
@@ -1271,13 +1427,29 @@ def deliverables(ws: WorkspaceState | None) -> list[Deliverable]:
             tool="export_results" if finished else "start_extraction_job",
         ),
         Deliverable(
+            id="job-report",
+            title="Extraction report (Markdown)",
+            status="ready" if finished else "unavailable",
+            why="From the last extraction job." if finished else "No extraction job has run yet.",
+            tool="export_results" if finished else "start_extraction_job",
+        ),
+        Deliverable(
             id="candidate-list",
-            title="New terms and synonyms for Lakeloom (CSV / JSON)",
+            title="New terms and synonyms (CSV / JSON)",
             status="ready" if _has_candidates(ws) else "unavailable",
             why="From the last extraction job."
             if _has_candidates(ws)
             else "Candidates come from an extraction job.",
             tool="export_results" if _has_candidates(ws) else "start_extraction_job",
+        ),
+        Deliverable(
+            id="ontology-patch",
+            title="Accepted vocabulary as an ontology patch (SKOS / Turtle)",
+            status="ready" if _has_accepted(ws) else "unavailable",
+            why="Accepted in review; no Lakeloom needed."
+            if _has_accepted(ws)
+            else "Accept candidates in review first.",
+            tool="deliver_candidates_locally" if _has_accepted(ws) else "list_candidates",
         ),
         Deliverable(
             id="review-summary",

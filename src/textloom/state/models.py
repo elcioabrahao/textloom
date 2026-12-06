@@ -290,8 +290,26 @@ class CandidateMark(Base):
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class FactMark(Base):
+    """A human decision on a fact (FR-VAL-04, ADR 0029): ``accepted`` makes a fact valid,
+    ``rejected`` removes it from exports. Kept across jobs by the stable fact id; the latest
+    row per (workspace, fact) is the current decision."""
+
+    __tablename__ = "fact_marks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    workspace_id: Mapped[str] = mapped_column(String(64), index=True)
+    fact_id: Mapped[str] = mapped_column(String(40), index=True)
+    mark: Mapped[str] = mapped_column(String(20))
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    principal: Mapped[str] = mapped_column(String(200))
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class Submission(Base):
-    """A Lakeloom draft proposal created from accepted candidates (FR-OUT-03, FR-OUT-05)."""
+    """Where accepted candidates went: a Lakeloom draft proposal (FR-OUT-03, FR-OUT-05), or,
+    with ``model == "local"``, a local delivery (ontology patch written, synonyms applied to
+    the workspace; ADR 0029), recorded as ``applied``."""
 
     __tablename__ = "submissions"
 

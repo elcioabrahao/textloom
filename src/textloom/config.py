@@ -192,6 +192,9 @@ class Settings(BaseSettings):
     store_text: bool = False
     model_cache: Path = Path("/models")
     cache_dir: Path = Path("/data/cache")
+    # Folder of the built-in ``local`` export destination (ADR 0029), used when the
+    # configuration file declares no destination named ``local``.
+    export_dir: Path = Path("/data/exports")
     # Torch device for GLiNER and the embedding model (NFR-DEP-01): "cpu", "cuda" or "auto"
     # (CUDA when available). The GPU worker image sets "auto".
     device: Literal["cpu", "cuda", "auto"] = "cpu"
@@ -205,6 +208,20 @@ class Settings(BaseSettings):
     @cached_property
     def file_config(self) -> FileConfig:
         return load_file_config(self.config_file)
+
+    @property
+    def lakeloom_configured(self) -> bool:
+        """A Lakeloom endpoint is set: proposals can be sent there (ADR 0029)."""
+        return bool(self.file_config.lakeloom.mcp_url or self.lakeloom_url)
+
+    def export_destinations(self) -> tuple[ExportConfig, ...]:
+        """Configured destinations, plus the built-in ``local`` folder unless one is named
+        ``local`` (ADR 0029): results can always be written in standard formats."""
+        dests = self.file_config.exports
+        if any(d.name == "local" for d in dests):
+            return dests
+        local = ExportConfig(name="local", uri=self.export_dir.expanduser().resolve().as_uri())
+        return (*dests, local)
 
     def lakeloom_secret(self) -> str | None:
         """Secret from env or ``*_FILE`` (NFR-SEC-08). Never logged or returned by tools."""

@@ -65,6 +65,7 @@ def make_settings(tmp_path: Path, bucket: Path) -> MakeSettings:
             database_url=f"sqlite:///{tmp_path / 'state.db'}",
             config_file=path,
             cache_dir=tmp_path / "cache",
+            export_dir=tmp_path / "exports",
         )
 
     return make

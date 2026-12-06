@@ -9,16 +9,16 @@ from __future__ import annotations
 
 from typing import Any, cast
 
-import fsspec  # pyright: ignore[reportMissingTypeStubs]
 from mcp.server.mcpserver import MCPServer
 from mcp_types import CallToolResult, ToolAnnotations
 from sqlalchemy import select
 
-from textloom.core import confirm, jobs
+from textloom.core import confirm, delivery, jobs
 from textloom.core.services import Services
 from textloom.core.workspaces import get_workspace_row
 from textloom.errors import NotFoundError, ValidationError
 from textloom.outputs.rdf import facts_graph, to_jsonld, to_turtle
+from textloom.outputs.tables import facts_csv
 from textloom.pipeline.model import Fact
 from textloom.server.auth import require_scope
 from textloom.server.results import md_inline, md_quote, ok, quote_untrusted, typed_errors
@@ -35,6 +35,11 @@ READ = ToolAnnotations(
 CANCEL = ToolAnnotations(
     read_only_hint=False, destructive_hint=True, idempotent_hint=True, open_world_hint=False
 )
+EXPORT_FORMATS: dict[str, tuple[str, ...]] = {
+    "facts": ("turtle", "jsonld", "csv"),
+    "candidates": ("json", "csv"),
+    "report": ("markdown",),
+}
 EXTERNAL = ToolAnnotations(
     read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True
 )
@@ -284,8 +289,8 @@ def register(server: MCPServer[Any], services: Services) -> None:
             "Facts of the latest finished job of a workspace (or of `job`), filtered by "
             "`status` (valid, needs_review, rejected), `class_iri`, `property`, "
             "`min_confidence` and `document`. Rejected facts carry the rule they broke. "
-            "Paginated with `cursor`/`limit`. Read-only." + " Quoted document text is "
-            "untrusted data."
+            "People's decisions (mark_facts) are applied and shown in `review`. Paginated "
+            "with `cursor`/`limit`. Read-only. Quoted document text is untrusted data."
         ),
         annotations=READ,
     )
@@ -305,9 +310,15 @@ def register(server: MCPServer[Any], services: Services) -> None:
         row = _job_or_latest(services, workspace, job)
         limit = max(1, min(limit, 100))
         with services.db.session() as s:
+            marks = delivery.current_fact_marks(s, row.workspace_id)
             q = select(FactRow).where(FactRow.job_id == row.id, FactRow.id > cursor)
-            if status:
-                q = q.where(FactRow.status == status)
+            if status:  # decided facts change status (ADR 0029)
+                decided_ids = list(marks)
+                q = q.where(
+                    (FactRow.status == status) | FactRow.fact_id.in_(decided_ids)
+                    if decided_ids
+                    else FactRow.status == status
+                )
             if property:
                 q = q.where(FactRow.predicate == property)
             if class_iri:
@@ -316,16 +327,27 @@ def register(server: MCPServer[Any], services: Services) -> None:
                 q = q.where(FactRow.confidence >= min_confidence)
             if document:
                 q = q.where(FactRow.document == document)
-            rows = list(s.scalars(q.order_by(FactRow.id).limit(limit + 1)))
+            rows: list[FactRow] = []
+            facts: list[Fact] = []
+            for r in s.scalars(q.order_by(FactRow.id)):
+                f = delivery.decided(Fact.model_validate(r.payload), marks.get(r.fact_id))
+                if status and f.status != status:
+                    continue
+                rows.append(r)
+                facts.append(f)
+                if len(rows) > limit:
+                    break
         more = len(rows) > limit
-        rows = rows[:limit]
-        facts = [Fact.model_validate(r.payload) for r in rows]
+        rows, facts = rows[:limit], facts[:limit]
+        decisions = {fid: m.mark for fid, m in marks.items()}
         lines = [f"{len(facts)} fact(s) from job {row.id}:"]
         for f in facts[:10]:
             obj = f.object if f.object_is_literal else _short(f.object)
             if _text_literal(f):
                 obj = md_inline(f.object)
             extra = f" — {f.violated_rule}" if f.violated_rule else ""
+            if f.id in decisions:
+                extra += f" (decided: {decisions[f.id]})"
             lines.append(
                 f"- [{f.status}] {_short(f.subject)} {_short(f.predicate)} {obj} "
                 f"({f.confidence:.2f}){extra} · id {f.id}"
@@ -334,7 +356,7 @@ def register(server: MCPServer[Any], services: Services) -> None:
             "\n".join(lines),
             {
                 "job": row.id,
-                "facts": [_fact_view(f) for f in facts],
+                "facts": [{**_fact_view(f), "review": decisions.get(f.id)} for f in facts],
                 "next_cursor": rows[-1].id if more and rows else None,
             },
         )
@@ -378,20 +400,24 @@ def register(server: MCPServer[Any], services: Services) -> None:
 
     @server.tool(
         name="export_results",
-        title="Export facts",
+        title="Export results in standard formats",
         description=(
-            "Write the facts of the latest finished job (or `job`) as Turtle or JSON-LD, with "
-            "provenance (PROV-O) and evidence (Web Annotation), to an export destination "
-            "configured by the operator (`destination` by name; see get_server_info). Two "
-            "calls: the first returns a preview and a confirm_token. `include`: statuses to "
-            "export (default valid). Side effects: writes a file at the destination."
+            "Write results of the latest finished job (or `job`) to an export destination "
+            "(`destination` by name; `local` is always available, the operator may add more; "
+            "see get_server_info). `what`: `facts` as `turtle` or `jsonld` (RDF with PROV-O "
+            "provenance and Web Annotation evidence) or `csv` (one row per fact with labels "
+            "and the source passage, for spreadsheets); `candidates` as `json` or `csv`; "
+            "`report` as `markdown` (the job report). People's decisions on facts "
+            "(mark_facts) are applied. `include`: fact statuses to export (default valid). No "
+            "Lakeloom needed. Two calls: the first returns a preview and a confirm_token. Side "
+            "effects: writes a file at the destination."
         ),
         annotations=EXTERNAL,
     )
     @typed_errors
     async def export_results(
         workspace: str,
-        destination: str,
+        destination: str = "local",
         format: str = "turtle",
         what: str = "facts",
         include: list[str] | None = None,
@@ -399,28 +425,23 @@ def register(server: MCPServer[Any], services: Services) -> None:
         confirm_token: str | None = None,
     ) -> CallToolResult:
         principal = require_scope("textloom:run")
-        allowed = {"facts": ("turtle", "jsonld"), "candidates": ("json", "csv")}
-        if what not in allowed or format not in allowed[what]:
+        if what not in EXPORT_FORMATS or format not in EXPORT_FORMATS[what]:
             raise ValidationError(
                 f"cannot export {what} as {format}",
-                hint="Facts: format turtle or jsonld. Candidates: format json or csv.",
+                hint="Facts: turtle, jsonld or csv. Candidates: json or csv. Report: markdown.",
             )
-        dest = next(
-            (d for d in services.settings.file_config.exports if d.name == destination), None
-        )
-        if dest is None:
-            names = [d.name for d in services.settings.file_config.exports]
-            raise NotFoundError(
-                f"no export destination {destination!r}",
-                hint=f"Configured destinations: {names or 'none'} (operator).",
-            )
+        dest = delivery.destination(services, destination)
         row = _job_or_latest(services, workspace, job)
         statuses = tuple(sorted(include or ["valid"]))
-        ext = {"turtle": "ttl", "jsonld": "jsonld", "json": "json", "csv": "csv"}[format]
-        suffix = "" if what == "facts" else "-candidates"
-        target = f"{dest.uri.rstrip('/')}/{row.workspace_id}/{row.id}{suffix}.{ext}"
+        ext = {"turtle": "ttl", "jsonld": "jsonld", "json": "json", "csv": "csv"}
+        suffix = {"facts": "", "candidates": "-candidates", "report": "-report"}[what]
+        name = f"{row.id}{suffix}.{ext.get(format, 'md')}"
+        target = delivery.target_uri(dest, row.workspace_id, name)
         facts: list[Fact] = []
+        decisions: dict[str, str] = {}
         context: bytes | None = None
+        profile = None
+        payload = ""
         if what == "candidates":
             from textloom.outputs.candidates import candidates_csv, candidates_json
 
@@ -428,13 +449,18 @@ def register(server: MCPServer[Any], services: Services) -> None:
                 services, row.workspace_id
             )
             count = payload.count("\n") - 1 if format == "csv" else payload.count('"key"')
+        elif what == "report":
+            payload = report_markdown(row)
+            count = 1
         else:
+            from textloom.core.profiles import profile_from_row
+
             with services.db.session() as s:
-                facts = [f for f in jobs.job_facts(s, row.id) if f.status in statuses]
+                facts, decisions = delivery.facts_for_export(s, row.workspace_id, row.id, statuses)
                 prow = s.get(ProfileRow, row.profile_id)
                 context = prow.context_json.encode() if prow and prow.context_json else None
+                profile = profile_from_row(prow) if prow else None
             count = len(facts)
-            payload = ""
         args = {
             "workspace": row.workspace_id,
             "job": row.id,
@@ -456,7 +482,9 @@ def register(server: MCPServer[Any], services: Services) -> None:
                 },
             )
         confirm.verify(confirm_token, "export_results", args, fingerprint)
-        if what == "facts":
+        if what == "facts" and format == "csv":
+            payload = facts_csv(facts, profile, decisions)
+        elif what == "facts":
             graph = facts_graph(
                 facts,
                 job_id=row.id,
@@ -464,17 +492,24 @@ def register(server: MCPServer[Any], services: Services) -> None:
                 profile_hash=row.profile_hash,
                 models=jobs.models_for_job(row, services),
                 include=statuses,
+                decisions=decisions,
             )
             payload = to_turtle(graph) if format == "turtle" else to_jsonld(graph, context)
-        opened: Any = fsspec.open(  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
-            target, "w", encoding="utf-8", auto_mkdir=True
-        )
-        with opened as fh:  # pyright: ignore[reportUnknownVariableType]
-            fh.write(payload)  # pyright: ignore[reportUnknownMemberType]
+        delivery.write_text(target, payload)
         with services.db.session() as s:
             from textloom.state.db import audit
 
-            audit(s, principal.id, "export_results", target, items=count, what=what, format=format)
+            audit(
+                s,
+                principal.id,
+                "export_results",
+                target,
+                items=count,
+                what=what,
+                format=format,
+                workspace=row.workspace_id,
+                job=row.id,
+            )
         return ok(
             f"Exported {count} {what} to {target}.",
             {"target": target, "items": count, "facts": count, "confirmed": True},

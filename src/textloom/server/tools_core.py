@@ -109,8 +109,9 @@ def register(server: MCPServer[Any], services: Services) -> None:
         title="Server information",
         description=(
             "Version, registered pipeline stages, models with their licences (and whether "
-            "each is allowed), allowed buckets, pipeline presets, configured ontology sources "
-            "and optional providers. Read-only."
+            "each is allowed), allowed buckets, pipeline presets, configured ontology sources, "
+            "export destinations (`local` is always there) and optional providers (whether "
+            "Lakeloom is configured). Read-only."
         ),
         annotations=READ,
     )
@@ -135,8 +136,11 @@ def register(server: MCPServer[Any], services: Services) -> None:
             },
             "providers": {
                 "adjudicator": settings.adjudicator_provider,
-                "lakeloom": bool(cfg.lakeloom.mcp_url or settings.lakeloom_url),
+                "lakeloom": settings.lakeloom_configured,
             },
+            "export_destinations": [
+                {"name": d.name, "uri": d.uri} for d in settings.export_destinations()
+            ],
             "parsing": {"pdf_pipeline": cfg.parsing.pdf_pipeline},
         }
         flagged = [str(m["hub_id"]) for m in models if m["opt_in"]]
@@ -144,7 +148,9 @@ def register(server: MCPServer[Any], services: Services) -> None:
             f"Textloom {__version__}. Buckets: "
             f"{', '.join(b.uri for b in cfg.buckets) or 'none'}. Ontology sources: "
             f"{', '.join(s.name for s in cfg.ontology_sources) or 'none'}. Presets: "
-            f"{', '.join(PRESETS)}."
+            f"{', '.join(PRESETS)}. Export destinations: "
+            f"{', '.join(d.name for d in settings.export_destinations())}. Lakeloom: "
+            f"{'configured' if settings.lakeloom_configured else 'not configured'}."
             + (
                 f" Non-permissive models enabled by opt-in: {', '.join(flagged)}."
                 if flagged
@@ -238,7 +244,9 @@ def register(server: MCPServer[Any], services: Services) -> None:
             "default, or its labels in the text's language), multilingual true|false (the "
             "user's answer to 'are the documents in several languages or not in English?'), "
             "detect_languages_first "
-            "true|false (survey the corpus languages before extracting); null resets an "
+            "true|false (survey the corpus languages before extracting), deliver_to "
+            "lakeloom|local (the user's answer to 'send the reviewed vocabulary to Lakeloom, "
+            "or export results in standard formats locally?'); null resets an "
             "option. Recompiles the profile when overrides change. Side effects: local state "
             "only. Ask the user before calling."
         ),

@@ -280,7 +280,7 @@ async def test_fr_doc_04_survey_records_document_languages(
         assert langs["documents_by_language"]["en"] >= 5
         assert langs["mixed_documents_count"] == 1
         assert "de" in langs["fallback_languages"]
-        g = await _call(client, "get_next_steps", {"workspace": "w"})
+        g = await _call(client, "get_next_steps", {"workspace": "w", "limit": 10})
         ids = [s["id"] for s in g["steps"]]
         assert "G15-survey" not in ids
         assert "G15-fallback" in ids

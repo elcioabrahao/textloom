@@ -31,6 +31,8 @@ STATE_CHANGING = {
     "run_benchmark",
     "mark_candidates",
     "submit_to_lakeloom",
+    "mark_facts",
+    "deliver_candidates_locally",
 }
 EXPECTED_TOOLS = STATE_CHANGING | {
     "get_next_steps",

@@ -28,7 +28,10 @@ ontology_sources:              # FR-ONT-01: referenced by name in create_workspa
     kind: lakeloom
     model: cigars
 
-lakeloom:
+exports:                       # ADR 0029: extra destinations; "local" (TEXTLOOM_EXPORT_DIR) is always there
+  - name: shared-results
+    uri: s3://corp-docs/textloom-results/
+lakeloom:                      # optional: leave out to deliver results locally only
   mcp_url: http://lakeloom:8000/mcp
   token_url: http://keycloak:8080/realms/lake/protocol/openid-connect/token
   # tools: {propose_add_concepts: propose_add_concepts, ...}   # map if Lakeloom renames them
