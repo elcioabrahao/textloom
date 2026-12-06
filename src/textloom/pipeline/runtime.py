@@ -23,7 +23,7 @@ from textloom.config import LicencePolicy
 from textloom.documents import ParsedDocument
 from textloom.errors import NotFoundError, UpstreamUnavailableError, ValidationError
 from textloom.languages import get_pack
-from textloom.models_registry import ModelEntry, require_model
+from textloom.models_registry import HUB_FILES, ModelEntry, pin_main_ref, require_model
 from textloom.ontology.profile import Profile
 from textloom.pipeline.model import Fact, Mention, Sentence, ValueMention
 
@@ -179,6 +179,28 @@ class ModelLoader:
 
     def entry(self, key: str) -> ModelEntry:
         return require_model(key, self.policy)
+
+    def snapshot(self, entry: ModelEntry) -> str:
+        """Local folder of the pinned revision, with the files ``textloom models download``
+        fetches (safetensors weights, configs, tokenizers; never pickled ``.bin`` weights).
+        Offline (production) it only resolves the cache; online it fills it first."""
+        from huggingface_hub import (  # pyright: ignore[reportMissingTypeStubs]
+            snapshot_download,  # pyright: ignore[reportUnknownVariableType]
+        )
+
+        path = str(
+            snapshot_download(
+                entry.hub_id,
+                revision=entry.revision,
+                cache_dir=str(self.cache_dir),
+                allow_patterns=list(HUB_FILES),
+            )
+        )
+        # The backbone GLiNER names in its config is loaded by name at ``main``.
+        for dep in entry.requires:
+            dep_entry = self.entry(dep)
+            pin_main_ref(str(self.cache_dir), dep_entry.hub_id, dep_entry.revision)
+        return path
 
     def get(self, key: str, factory: Callable[[ModelEntry, str], Any]) -> Any:
         if key not in self._cache:

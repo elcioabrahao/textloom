@@ -16,6 +16,30 @@ from typing import Literal
 from textloom.config import LicencePolicy
 from textloom.errors import LicenceBlockedError, NotFoundError
 
+#: Files fetched from the Hub for a pinned revision (``textloom models download`` and the
+#: worker's loader): safetensors weights, configs, tokenizers, sentence-transformers pooling.
+#: Pickled ``.bin`` weights are never downloaded nor loaded.
+HUB_FILES = ("*.json", "*.safetensors", "*.model", "*.txt", "*.md", "1_Pooling/*")
+
+
+def pin_main_ref(cache_dir: str, hub_id: str, revision: str) -> bool:
+    """Make ``main`` resolve to the pinned revision in a Hugging Face cache, if unset.
+
+    GLiNER builds its backbone and tokenizer from the name in its config
+    (``microsoft/mdeberta-v3-base``) at ``main``. Offline, the Hub cache resolves ``main``
+    only through ``refs/main``, which a download at a pinned revision does not write, so a
+    fresh cache (CI, images) failed. Pointing ``main`` at the registry's revision keeps every
+    load on the pinned files. An existing ref is left alone. Returns whether it was written.
+    """
+    from pathlib import Path
+
+    ref = Path(cache_dir) / f"models--{hub_id.replace('/', '--')}" / "refs" / "main"
+    if ref.exists():
+        return False
+    ref.parent.mkdir(parents=True, exist_ok=True)
+    ref.write_text(revision, encoding="utf-8")
+    return True
+
 
 @dataclass(frozen=True, slots=True)
 class ModelEntry:
@@ -28,6 +52,9 @@ class ModelEntry:
     size_mb: int
     gpu: Literal["no", "optional", "required"]
     used_by: str
+    #: Registry keys this model loads by Hub name at ``main`` (GLiNER's backbone tokenizer
+    #: and config); their ``main`` is pinned to the registry revision (``pin_main_ref``).
+    requires: tuple[str, ...] = ()
 
 
 REGISTRY: tuple[ModelEntry, ...] = (
@@ -65,6 +92,7 @@ REGISTRY: tuple[ModelEntry, ...] = (
         size_mb=1160,
         gpu="optional",
         used_by="mentions_gliner (zero-shot mentions, multilingual)",
+        requires=("mdeberta-v3-base",),
     ),
     ModelEntry(
         key="mdeberta-v3-base",

@@ -187,7 +187,7 @@ def models_download(
         snapshot_download,  # pyright: ignore[reportUnknownVariableType]
     )
 
-    from textloom.models_registry import all_entries, require_model
+    from textloom.models_registry import HUB_FILES, all_entries, pin_main_ref, require_model
 
     settings = Settings()
     policy = settings.file_config.licences
@@ -206,8 +206,9 @@ def models_download(
             revision=entry.revision,
             cache_dir=str(settings.model_cache),
             # Weights as safetensors only, plus configs, tokenizers and pooling configs.
-            allow_patterns=["*.json", "*.safetensors", "*.model", "*.txt", "*.md", "1_Pooling/*"],
+            allow_patterns=list(HUB_FILES),
         )
+        pin_main_ref(str(settings.model_cache), entry.hub_id, entry.revision)
         typer.echo(f"ok {key} -> {path}")
 
 

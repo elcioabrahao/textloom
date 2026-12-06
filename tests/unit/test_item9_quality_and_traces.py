@@ -191,3 +191,17 @@ def test_nfr_ops_01_settings_expand_home(monkeypatch: pytest.MonkeyPatch) -> Non
     s = Settings()
     assert s.model_cache == Path.home() / ".cache/textloom/models"
     assert s.export_dir == Path.home() / "exports"
+
+
+def test_nfr_dep_02_backbone_main_resolves_to_the_pinned_revision(tmp_path: Path) -> None:
+    """A fresh cache (CI, images) has no ``refs/main``: GLiNER's backbone, loaded by name,
+    must resolve offline to the registry's revision; an existing ref is kept."""
+    from textloom.models_registry import REGISTRY, pin_main_ref
+
+    gliner = next(e for e in REGISTRY if e.key == "gliner-multi")
+    backbone = next(e for e in REGISTRY if e.key == gliner.requires[0])
+    assert pin_main_ref(str(tmp_path), backbone.hub_id, backbone.revision)
+    ref = tmp_path / "models--microsoft--mdeberta-v3-base" / "refs" / "main"
+    assert ref.read_text() == backbone.revision
+    assert not pin_main_ref(str(tmp_path), backbone.hub_id, "other")
+    assert ref.read_text() == backbone.revision

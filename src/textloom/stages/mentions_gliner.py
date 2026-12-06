@@ -53,8 +53,10 @@ def load_gliner(loader: ModelLoader, key: str) -> Any:
     def factory(entry: Any, cache: str) -> Any:
         from gliner import GLiNER
 
+        # From the local snapshot: GLiNER then reads model.safetensors; by Hub id it would
+        # also ask for pytorch_model.bin, which is never downloaded (pickle).
         model = GLiNER.from_pretrained(  # pyright: ignore[reportUnknownMemberType]
-            entry.hub_id, revision=entry.revision, cache_dir=cache
+            loader.snapshot(entry), cache_dir=cache
         )
         if loader.device != "cpu":
             model = model.to(loader.device)
