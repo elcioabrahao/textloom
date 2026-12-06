@@ -5,7 +5,7 @@ files and text in your buckets, guided by the semantic model you already curate,
 to an AI assistant.**
 
 > **Status: alpha.** Usable for evaluation and pilots, not yet for production. Tool names
-> may still change, and nothing is published on PyPI yet. See
+> may still change. Release 0.1.0 is on PyPI (`textloom-kg`) and GHCR. See
 > [Status and limits](#status-and-limits).
 
 Textloom is the companion of [Lakeloom](https://github.com/elcioabrahao/lakeloom): Lakeloom
@@ -306,6 +306,17 @@ providers are never URLs from an agent.
 
 ### Install and run
 
+From PyPI (the distribution is `textloom-kg`; the command and import name are `textloom`):
+
+```bash
+pip install textloom-kg                  # server only (no torch, no Docling)
+pip install "textloom-kg[nlp]"           # + worker: Docling, spaCy, GLiNER, ...
+pip install https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
+pip install "textloom-kg[cloud,postgres,otel]"   # S3/GCS/Azure, PostgreSQL, traces
+```
+
+From a checkout:
+
 ```bash
 uv sync                              # server only (no torch, no Docling)
 uv sync --extra nlp --group models   # worker: Docling, spaCy (+ en_core_web_sm), GLiNER, ...
@@ -330,8 +341,10 @@ image. Production HTTP requires OIDC.
 
 ### Images
 
-Built from `deploy/Dockerfile` (ADR 0026); all run as uid 10001. Release builds carry an SBOM
-and provenance; CI scans every image.
+Published on GHCR for each release (`ghcr.io/elcioabrahao/textloom:0.1.0`,
+`ghcr.io/elcioabrahao/textloom-worker:0.1.0-cpu`, `...:0.1.0-gpu`; also `latest`, `cpu`,
+`gpu`). Built from `deploy/Dockerfile` (ADR 0026); all run as uid 10001. Release builds carry
+an SBOM and provenance; CI scans every image.
 
 | Image | Target | Platforms | Notes |
 | --- | --- | --- | --- |
