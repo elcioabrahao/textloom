@@ -51,7 +51,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: uv export --all-extras --format requirements-txt --no-hashes > requirements.txt
-      - run: uvx pip-audit -r requirements.txt
+      # Audit the pinned versions without installing them: on Linux the lock pins the CPU
+      # build of torch (2.x+cpu, PyTorch index, ADR 0020), which pip cannot resolve from PyPI.
+      - run: uvx pip-audit --disable-pip --no-deps -r requirements.txt
 
   # NFR-DEP-01, NFR-SEC-09 (ADR 0026): build every image, scan it, keep its SBOM.
   # Pull requests build the server and CPU worker for amd64; main also builds the CPU worker

@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from textloom.errors import ValidationError
@@ -204,6 +204,20 @@ class Settings(BaseSettings):
     llm_provider: str = "openrouter"  # generative provider for the llm-only baseline
     guide_max_steps: int = 5
     benchmark_data: Path = Path("benchmarks/data")
+
+    @field_validator(
+        "config_file",
+        "model_cache",
+        "cache_dir",
+        "export_dir",
+        "benchmark_data",
+        "lakeloom_client_secret_file",
+        mode="after",
+    )
+    @classmethod
+    def _expand_home(cls, value: Path | None) -> Path | None:
+        """``~`` is expanded even when no shell did it (CI ``env:`` values, .env files)."""
+        return value.expanduser() if value is not None else None
 
     @cached_property
     def file_config(self) -> FileConfig:

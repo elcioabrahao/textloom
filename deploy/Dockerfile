@@ -26,6 +26,10 @@ ENV UV_COMPILE_BYTECODE=1 \
     TEXTLOOM_CONFIG_FILE=/config/textloom.yaml \
     TEXTLOOM_MODEL_CACHE=/models \
     TEXTLOOM_CACHE_DIR=/data/cache
+# Debian security updates: the slim tag lags behind fixed packages (openssl, zstd), and the
+# CI scan fails on fixed CRITICAL/HIGH vulnerabilities (NFR-SEC-09).
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/*
 RUN useradd --create-home --uid 10001 textloom && mkdir -p /data /models /config \
     && chown textloom /data /models
 WORKDIR /app
@@ -33,9 +37,9 @@ COPY pyproject.toml uv.lock README.md LICENSE NOTICE ./
 
 FROM base AS server
 RUN uv sync --frozen --no-install-project --no-default-groups \
-        --extra postgres --extra cloud
+        --extra postgres --extra cloud --extra otel
 COPY src ./src
-RUN uv sync --frozen --no-default-groups --extra postgres --extra cloud
+RUN uv sync --frozen --no-default-groups --extra postgres --extra cloud --extra otel
 USER textloom
 EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=3s --retries=12 \
@@ -44,9 +48,9 @@ CMD ["sh", "-c", "textloom db-upgrade && exec textloom serve --transport http --
 
 FROM base AS worker-deps
 RUN uv sync --frozen --no-install-project --no-default-groups --group models \
-        --extra nlp --extra postgres --extra cloud
+        --extra nlp --extra postgres --extra cloud --extra otel
 COPY src ./src
-RUN uv sync --frozen --no-default-groups --group models --extra nlp --extra postgres --extra cloud
+RUN uv sync --frozen --no-default-groups --group models --extra nlp --extra postgres --extra cloud --extra otel
 
 FROM worker-deps AS worker
 ENV TEXTLOOM_DEVICE=cpu
