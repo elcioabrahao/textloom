@@ -4,20 +4,23 @@
 files and text in your buckets, guided by the semantic model you already curate, by talking
 to an AI assistant.**
 
-> **Status: M3 (release 0.1) in progress; nothing published yet.** Extraction, candidates,
-> local delivery in standard formats, the optional Lakeloom round trip, the guide, benchmarks
-> and container images work. On the
-> Text2KGBench CI subset the hybrid pipeline does not yet reach LLM-only F1 (see
-> [Quality](#quality)). "Textloom" is a working name.
+> **Status: alpha.** Usable for evaluation and pilots, not yet for production. Tool names
+> may still change, and nothing is published on PyPI yet. See
+> [Status and limits](#status-and-limits).
+
+Textloom is the companion of [Lakeloom](https://github.com/elcioabrahao/lakeloom): Lakeloom
+governs the model, Textloom reads the documents. Each works without the other.
 
 This README is the documentation. Design records live in `docs/` (see
 [Project records](#project-records)).
 
 - [Why Textloom](#why-textloom) · [How it works](#how-it-works) ·
-  [Quick start](#quick-start) · [The guided workflow](#the-guided-workflow) ·
-  [MCP reference](#mcp-reference) · [Running a server](#running-a-server) ·
-  [Configuration file](#configuration-file) · [Quality](#quality) ·
-  [Development](#development) · [Project records](#project-records)
+  [What you get](#what-you-get-and-when) · [Quick start](#quick-start) ·
+  [The guided workflow](#the-guided-workflow) · [MCP reference](#mcp-reference) ·
+  [Running a server](#running-a-server) · [Configuration file](#configuration-file) ·
+  [Quality](#quality) · [Design principles](#design-principles) ·
+  [Status and limits](#status-and-limits) · [Contributing](#contributing) ·
+  [Project records](#project-records)
 
 ## Why Textloom
 
@@ -50,10 +53,10 @@ organisation agreed on. Textloom turns this around:
 flowchart LR
     U([You]) <--> A[AI assistant]
     A <-->|MCP| T[Textloom]
-    T -->|reads| B[(Buckets\nPDF, DOCX, TXT)]
-    O[(Ontology:\nfile, Git or Lakeloom)] -->|release| T
-    T -->|facts: CSV, Turtle, JSON-LD\nreport: Markdown| E[(Export folder /\ntriple store)]
-    T -->|accepted vocabulary:\nSKOS patch| E
+    T -->|reads| B[(Buckets<br/>PDF, DOCX, TXT)]
+    O[(Ontology:<br/>file, Git or Lakeloom)] -->|release| T
+    T -->|facts: CSV, Turtle, JSON-LD<br/>report: Markdown| E[(Export folder /<br/>triple store)]
+    T -->|accepted vocabulary:<br/>SKOS patch| E
     T -.->|optional: draft proposals| L[Lakeloom]
     R([Reviewer]) -.->|approves| L
 ```
@@ -73,11 +76,31 @@ flowchart LR
 Every capability is an MCP tool (and a CLI command); there is no UI. Text read from documents
 always comes back quoted and marked as untrusted data, never as instructions.
 
+## What you get, and when
+
+Each stage of the workflow already produces something you can hand out. Ask the assistant
+*"what can I already hand out?"*: the guide lists every deliverable as ready, partial or
+unavailable.
+
+| Stage | What happens | What you can hand out right away |
+| --- | --- | --- |
+| 1. Load the ontology | The ontology is compiled into an extraction profile | **Ontology quality report**: terms without labels or definitions, relations without domain/range, shared labels |
+| 2. Preview | A few documents are read | **Term coverage** of the documents; real facts and candidates on a sample |
+| 3. Extract | The whole corpus is read in a background job | **Facts with evidence** as CSV (for spreadsheets), Turtle or JSON-LD (for a knowledge graph); **extraction report** (Markdown) |
+| 4. Review | A specialist decides on flagged facts and on new vocabulary | **Decided facts**; **candidate list** (new terms, synonyms, hierarchy, associations) as CSV or JSON |
+| 5. Deliver | Accepted vocabulary leaves Textloom | **Ontology patch** (SKOS/Turtle) and synonyms the next run uses, or **draft proposals in Lakeloom** |
+| 6. Maintain | Documents or the ontology change | Only the changed work is redone; **benchmark report** of the configuration |
+
+Every file says where each fact came from: document, page, character offsets and the quoted
+passage.
+
 ## Quick start
 
 ### Local, over stdio
 
 ```bash
+git clone https://github.com/elcioabrahao/textloom
+cd textloom
 uv sync --extra nlp --group models        # Docling (PDF, DOCX), spaCy, GLiNER
 uv run textloom models download           # pinned model revisions into TEXTLOOM_MODEL_CACHE
 cp deploy/textloom.example.yaml textloom.yaml   # edit buckets and ontology sources
@@ -430,7 +453,49 @@ uk 0.118, hi 0.042. That is 13-65 % of llm-only on the same passages (details in
 [docs/benchmarks](docs/benchmarks/README.md) and
 [results](docs/benchmarks/results/).
 
-## Development
+## Design principles
+
+- **The ontology guides; it is not generated.** Textloom reads through the model you curate
+  and never invents classes or properties. New vocabulary is a suggestion for a person.
+- **Every fact has evidence.** No fact or candidate exists without a located passage
+  (document, content hash, page, offsets).
+- **Extractive first, LLM optional.** spaCy, ontology labels and zero-shot extractive models
+  propose; validation (domain/range, SHACL) disposes. An LLM may only choose among options
+  the extractors and the ontology allow.
+- **Only humans decide.** Agents list and explain; a person accepts or rejects facts and
+  vocabulary, with their own sign-in. In Lakeloom, only a reviewer approves.
+- **Standard and open.** Results are CSV, RDF (Turtle, JSON-LD) with PROV-O and W3C Web
+  Annotation, SKOS and Markdown. Lakeloom is optional.
+- **Untrusted text stays inert.** Document text is always returned as quoted data, so it
+  cannot instruct an agent.
+- **Measured, not claimed.** Quality is reported on open benchmarks, including where
+  Textloom loses to LLM-only extraction.
+- **No UI of its own.** Textloom is an MCP server for agents and a CLI for operators.
+
+## Status and limits
+
+Textloom is **alpha**:
+
+- **Quality:** on the Text2KGBench CI subset the hybrid pipeline reaches about half of
+  LLM-only F1 (see [Quality](#quality)); its facts are typed and validated, LLM-only output
+  is not.
+- **Entities are not consolidated across documents:** an individual's identifier comes from
+  its surface text, so two names of the same thing are two entities unless the ontology
+  lists the individual.
+- **Languages:** every language is read; English is the only built-in language pack (lemmas,
+  pattern-based term suggestions). Arabic, Chinese and Hindi are the weakest measured.
+- **Not built yet:** pushing facts to a triple store (load the Turtle files instead), the
+  Text2KGBench-LettrIA benchmark.
+- **Pre-1.0:** tool names and options may change between releases. See the
+  [CHANGELOG](CHANGELOG.md).
+
+## Contributing
+
+Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup,
+tests and the DCO sign-off, and read the [Code of Conduct](CODE_OF_CONDUCT.md),
+[Security policy](SECURITY.md) and [Governance](GOVERNANCE.md).
+
+### Development
 
 ```bash
 uv sync --all-extras
@@ -458,7 +523,9 @@ requirement IDs in test names, an ADR for every ambiguity. See [CLAUDE.md](CLAUD
 
 ## Credits and license
 
-Textloom is licensed under the Apache License 2.0.
+Textloom is licensed under the [Apache License 2.0](LICENSE); see also [NOTICE](NOTICE).
+[THIRD_PARTY.md](THIRD_PARTY.md) credits the standards, models, datasets and tools Textloom
+uses, with their authors and licenses.
 
 The staged method follows Jessica Talisman, *Ontology Pipeline* (Technics Publications, 2026).
 *The Ontology Pipeline®* is her registered trademark.
