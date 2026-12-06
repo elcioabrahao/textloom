@@ -88,5 +88,8 @@ On Text2KGBench-LettrIA: hybrid F1 ≥ best llm-only F1 in the same harness, con
 - [`results/0.0.1-ci.md`](results/0.0.1-ci.md): M1, Text2KGBench CI subset (203 sentences),
   all four systems. `llm-only` uses DeepSeek V4 Flash through OpenRouter. The adjudicator is
   TypeSafe Jev (ADR 0015).
+- [`results/0.1.0.md`](results/0.1.0.md): release 0.1.0, full Text2KGBench (6,076
+  sentences) and full RED^fm, with a comparison against published systems on the same
+  benchmarks. Detail: [`results/0.1.0-text2kgbench.md`](results/0.1.0-text2kgbench.md).
 - [`results/ci-baseline.json`](results/ci-baseline.json): F1 baseline of the deterministic
   systems for the CI regression gate (fails on a drop above 2 points).
