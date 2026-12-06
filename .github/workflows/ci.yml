@@ -12,7 +12,7 @@ jobs:
   lint-type-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
@@ -48,7 +48,7 @@ jobs:
   dependency-scan:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v6
       - run: uv export --all-extras --format requirements-txt --no-hashes > requirements.txt
       # Audit the pinned versions without installing them: on Linux the lock pins the CPU
@@ -65,7 +65,7 @@ jobs:
       matrix:
         target: [server, worker, worker-gpu]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Skip the GPU image on pull requests
         id: gate
         run: |
