@@ -124,7 +124,7 @@ jobs:
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/out" \
             aquasec/trivy:0.77.0 image --format cyclonedx \
             --output /out/sbom-${{ matrix.target }}.cdx.json textloom-${{ matrix.target }}:ci
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: steps.gate.outputs.skip != 'true'
         with:
           name: sbom-${{ matrix.target }}
