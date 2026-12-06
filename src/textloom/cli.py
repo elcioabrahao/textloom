@@ -28,6 +28,14 @@ def _fail(exc: TextloomError) -> None:
     raise typer.Exit(code=2)
 
 
+def _traces(service: str) -> None:
+    """OpenTelemetry export when configured (NFR-OPS-01, ADR 0030)."""
+    from textloom import __version__, tracing
+
+    if tracing.configure(service, __version__):
+        typer.echo(f"{service}: exporting OpenTelemetry traces over OTLP/HTTP", err=True)
+
+
 @app.command()
 def version() -> None:
     """Print the version."""
@@ -46,6 +54,7 @@ def serve(
 
     try:
         services = Services.from_settings(Settings())
+        _traces("textloom-server")
         if transport == "stdio":
             build_server(services).run("stdio")
         elif transport == "http":
@@ -79,6 +88,7 @@ def worker(
         _fail(exc)
         return
     owner = worker_id()
+    _traces("textloom-worker")
     if metrics_port is not None:
         from textloom import metrics
 

@@ -19,7 +19,7 @@ from mcp.server.mcpserver import MCPServer
 from rdflib import Graph, Literal, URIRef
 from rdflib.namespace import RDF, SKOS
 
-from tests.conftest import MakeSettings, iri
+from tests.conftest import SYNONYM_DOC, MakeSettings, iri
 from tests.unit.test_next_steps import DONE, job, ws
 from textloom.candidates.model import Candidate
 from textloom.config import GuideThresholds
@@ -240,6 +240,7 @@ async def test_adr_0029_results_without_lakeloom(
     """Follow the guide with no Lakeloom: ask where results go, export facts in standard
     formats, decide on a fact, deliver accepted vocabulary as a patch and local synonyms."""
     server, services = standalone
+    (bucket / "06-shades.txt").write_text(SYNONYM_DOC, encoding="utf-8")
     async with Client(server) as client:
         info = await call(client, "get_server_info")
         assert info["providers"]["lakeloom"] is False
@@ -328,14 +329,15 @@ async def test_adr_0029_results_without_lakeloom(
         labels = {str(o) for o in patch.objects(None, SKOS.prefLabel)}
         assert "torpedo" in labels
         alt = {str(o): (s, o) for s, o in patch.subject_objects(SKOS.altLabel)}
-        concept, label = alt["black cigar"]
+        concept, label = alt["oscuro"]
         assert isinstance(label, Literal)
         assert label.language == "en"
         assert done["synonyms_applied"] >= 1
 
         status = await call(client, "get_workspace", {"workspace": "w"})
         local_syn = status["overrides"]["local_synonyms"]
-        assert "black cigar" in local_syn[str(concept)]
+        assert concept == URIRef(iri("Maduro"))
+        assert "oscuro" in local_syn[str(concept)]
         subs = await call(client, "get_submissions", {"workspace": "w", "refresh": True})
         assert [(s["model"], s["status"]) for s in subs["submissions"]] == [("local", "applied")]
         again = await call(client, "deliver_candidates_locally", {"workspace": "w"})

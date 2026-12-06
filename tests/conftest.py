@@ -31,6 +31,11 @@ def gold() -> dict[str, Any]:
     return json.loads((FIXTURES / "gold.json").read_text(encoding="utf-8"))
 
 
+#: A correct synonym pattern next to a known concept (FR-CAN-02); the fixture documents only
+#: have "call a very dark wrapper a \"black cigar\"", which names a kind of wrapper (ADR 0030).
+SYNONYM_DOC = "Maduro (or oscuro) is the darkest wrapper shade most shops sell.\n"
+
+
 @pytest.fixture
 def bucket(tmp_path: Path) -> Path:
     """An allowed bucket holding the TXT fixtures (no Docling needed)."""

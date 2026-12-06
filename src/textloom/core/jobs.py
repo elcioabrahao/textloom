@@ -23,7 +23,7 @@ from typing import Any, cast
 from sqlalchemy import and_, delete, or_, select, update
 from sqlalchemy.orm import Session
 
-from textloom import metrics
+from textloom import metrics, tracing
 from textloom.candidates.aggregate import CorpusStats, aggregate
 from textloom.candidates.model import Candidate, Occurrence
 from textloom.core.profiles import profile_from_row
@@ -218,7 +218,8 @@ def create_job(services: Services, plan: Plan, principal: str) -> str:
             pipeline_hash=plan.pipeline_hash,
             preset=plan.preset,
             snapshot_hash=plan.snapshot_hash,
-            options={"pipeline": plan.pipeline},
+            # W3C trace context: workers continue the caller's trace (NFR-OPS-01).
+            options={"pipeline": plan.pipeline, "trace": tracing.carrier()},
             estimate=plan.estimate,
             principal=principal,
         )
@@ -365,8 +366,6 @@ class PipelineCache:
 
 
 def process(services: Services, item_id: int, cache: PipelineCache) -> None:
-    from textloom.stages.parse import parse_bytes
-
     with services.db.session() as s:
         jd = s.get(JobDocument, item_id)
         assert jd is not None
@@ -388,89 +387,114 @@ def process(services: Services, item_id: int, cache: PipelineCache) -> None:
         )
         attempts = jd.attempts
         cache_key = f"{job.profile_hash}:{job.pipeline_hash}"
-    try:
-        data = services.storage.read_bytes(uri)
-        doc = parse_bytes(
-            data,
-            uri=uri,
-            sha256=sha or "",
-            media_type=media,
-            parsing=services.settings.file_config.parsing,
-            limits=services.parse_limits,
-            licences=services.settings.file_config.licences,
+        trace_ctx = cast(dict[str, str], job.options.get("trace") or {})
+    from textloom.stages.parse import parse_bytes
+
+    with (
+        tracing.continued(trace_ctx),
+        tracing.span(
+            "job.document", job=job_id, document=doc_id, item=item_id, media_type=media
+        ) as current,
+    ):
+        try:
+            with tracing.span("document.parse", media_type=media) as parsed:
+                data = services.storage.read_bytes(uri)
+                doc = parse_bytes(
+                    data,
+                    uri=uri,
+                    sha256=sha or "",
+                    media_type=media,
+                    parsing=services.settings.file_config.parsing,
+                    limits=services.parse_limits,
+                    licences=services.settings.file_config.licences,
+                )
+                tracing.set_attributes(
+                    parsed, bytes=len(data), pages=doc.pages or 0, language=doc.language or ""
+                )
+            pipe = cache.get(cache_key, spec)
+            ctx = pipe.run(doc, profile, entity_namespace(ws_id), shapes)
+        except TextloomError as exc:
+            tracing.set_attributes(current, outcome="failed", error_code=exc.code)
+            _fail(services, item_id, doc_id, exc.code, exc.message, retry=False)
+            return
+        except Exception as exc:  # crash in a stage: retry once, then fail the document only
+            tracing.set_attributes(current, outcome="crash", error_code=type(exc).__name__)
+            msg = f"{type(exc).__name__}: {exc}"[:1000]
+            traceback.print_exc()
+            _fail(services, item_id, doc_id, "crash", msg, retry=attempts < MAX_ATTEMPTS)
+            return
+        statuses = Counter(f.status for f in ctx.facts)
+        metrics.record_document(ctx)
+        tracing.set_attributes(
+            current,
+            outcome="done",
+            facts=len(ctx.facts),
+            candidate_occurrences=len(ctx.candidates),
+            language=doc.language or "",
         )
-        pipe = cache.get(cache_key, spec)
-        ctx = pipe.run(doc, profile, entity_namespace(ws_id), shapes)
-    except TextloomError as exc:
-        _fail(services, item_id, doc_id, exc.code, exc.message, retry=False)
-        return
-    except Exception as exc:  # crash in a stage: retry once, then fail the document only
-        msg = f"{type(exc).__name__}: {exc}"[:1000]
-        traceback.print_exc()
-        _fail(services, item_id, doc_id, "crash", msg, retry=attempts < MAX_ATTEMPTS)
-        return
-    statuses = Counter(f.status for f in ctx.facts)
-    metrics.record_document(ctx)
-    with services.db.session() as s:
-        jd = s.get(JobDocument, item_id)
-        assert jd is not None
-        s.execute(delete(FactRow).where(FactRow.job_document_id == item_id))
-        s.execute(
-            delete(CandidateOccurrenceRow).where(CandidateOccurrenceRow.job_document_id == item_id)
-        )
-        for occ in ctx.candidates:
-            s.add(
-                CandidateOccurrenceRow(
-                    job_id=job_id,
-                    job_document_id=item_id,
-                    document=uri,
-                    key=occ.key(),
-                    kind=occ.kind,
-                    payload=occ.model_dump(mode="json"),
+        with services.db.session() as s:
+            jd = s.get(JobDocument, item_id)
+            assert jd is not None
+            s.execute(delete(FactRow).where(FactRow.job_document_id == item_id))
+            s.execute(
+                delete(CandidateOccurrenceRow).where(
+                    CandidateOccurrenceRow.job_document_id == item_id
                 )
             )
-        for f in ctx.facts:
-            s.add(
-                FactRow(
-                    job_id=job_id,
-                    workspace_id=ws_id,
-                    job_document_id=item_id,
-                    fact_id=f.id,
-                    document=f.document,
-                    kind=f.kind,
-                    subject=f.subject,
-                    predicate=f.predicate,
-                    object=f.object,
-                    status=f.status,
-                    confidence=f.confidence,
-                    violated_rule=f.violated_rule,
-                    payload=f.model_dump(mode="json"),
+            for occ in ctx.candidates:
+                s.add(
+                    CandidateOccurrenceRow(
+                        job_id=job_id,
+                        job_document_id=item_id,
+                        document=uri,
+                        key=occ.key(),
+                        kind=occ.kind,
+                        payload=occ.model_dump(mode="json"),
+                    )
                 )
-            )
-        jd.state, jd.facts, jd.error, jd.error_code = "done", len(ctx.facts), None, None
-        jd.lease_owner, jd.lease_expires, jd.updated_at = None, None, utcnow()
-        jd.stats = {
-            "pages": doc.pages,
-            "language": doc.language,
-            "languages": dict(doc.languages),
-            "fallback_languages": list(ctx.stats.get("fallback_languages", [])),
-            "language_mode": ctx.stats.get("language_mode", "pack"),
-            "mentions": len(ctx.mentions),
-            "facts": dict(statuses),
-            "timings": {k: round(v, 4) for k, v in ctx.timings.items()},
-            "llm_tokens": ctx.llm_tokens,
-            "classes": sorted({m.iri or m.entity_class or "" for m in ctx.mentions} - {""}),
-            "cooccurrence": {
-                "sentences_with_concepts": int(ctx.stats.get("sentences_with_concepts", 0)),
-                "concept_sentences": dict(ctx.stats.get("concept_sentences", {})),
-            },
-            "candidate_occurrences": len(ctx.candidates),
-        }
-        d = s.get(Document, doc_id)
-        if d is not None:
-            d.state, d.language, d.pages, d.error = "parsed", doc.language, doc.pages, None
-            d.languages = dict(doc.languages) or None
-    finalize_if_done(services, job_id)
+            for f in ctx.facts:
+                s.add(
+                    FactRow(
+                        job_id=job_id,
+                        workspace_id=ws_id,
+                        job_document_id=item_id,
+                        fact_id=f.id,
+                        document=f.document,
+                        kind=f.kind,
+                        subject=f.subject,
+                        predicate=f.predicate,
+                        object=f.object,
+                        status=f.status,
+                        confidence=f.confidence,
+                        violated_rule=f.violated_rule,
+                        payload=f.model_dump(mode="json"),
+                    )
+                )
+            jd.state, jd.facts, jd.error, jd.error_code = "done", len(ctx.facts), None, None
+            jd.lease_owner, jd.lease_expires, jd.updated_at = None, None, utcnow()
+            jd.stats = {
+                "pages": doc.pages,
+                "language": doc.language,
+                "languages": dict(doc.languages),
+                "fallback_languages": list(ctx.stats.get("fallback_languages", [])),
+                "language_mode": ctx.stats.get("language_mode", "pack"),
+                "mentions": len(ctx.mentions),
+                "facts": dict(statuses),
+                "timings": {k: round(v, 4) for k, v in ctx.timings.items()},
+                "llm_tokens": ctx.llm_tokens,
+                "classes": sorted({m.iri or m.entity_class or "" for m in ctx.mentions} - {""}),
+                "cooccurrence": {
+                    "sentences_with_concepts": int(ctx.stats.get("sentences_with_concepts", 0)),
+                    "concept_sentences": dict(ctx.stats.get("concept_sentences", {})),
+                },
+                "candidate_occurrences": len(ctx.candidates),
+                "instruction_like_sentences": int(ctx.stats.get("instruction_like_sentences", 0)),
+            }
+            d = s.get(Document, doc_id)
+            if d is not None:
+                d.state, d.language, d.pages, d.error = "parsed", doc.language, doc.pages, None
+                d.languages = dict(doc.languages) or None
+        finalize_if_done(services, job_id)
 
 
 def _fail(
@@ -678,6 +702,13 @@ def build_report(items: list[JobDocument], facts: list[FactRow], job: Job) -> di
             i.uri for i in items if i.stats.get("language_mode") == "fallback"
         )[:50],
         "languages": language_summary(items),
+        # Passages that read like instructions to an AI: kept as quoted data, no candidates
+        # taken from them (ADR 0030).
+        "instruction_like_passages": {
+            i.uri: int(i.stats.get("instruction_like_sentences", 0))
+            for i in items
+            if i.stats.get("instruction_like_sentences")
+        },
         "facts_by_status": dict(Counter(f.status for f in facts)),
         "facts_by_confidence": dict(bands),
         "rejected_by_rule": dict(rejected.most_common(20)),

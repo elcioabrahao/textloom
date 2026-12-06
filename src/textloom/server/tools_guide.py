@@ -214,7 +214,18 @@ def gather_workspace(services: Services, ref: str) -> WorkspaceState:
             benchmark=_benchmark_state(services, ws.preset, s),
             review=_review_state(services, ws.id),
             submissions=[
-                SubmissionState(proposal_id=x.proposal_id, status=x.status, candidates=len(x.keys))
+                SubmissionState(
+                    proposal_id=x.proposal_id,
+                    status=x.status,
+                    candidates=len(x.keys),
+                    model=x.model,
+                    applied_after_load=(
+                        x.status == "applied"
+                        and x.model != "local"
+                        and row is not None
+                        and _aware(x.updated_at) > _aware(row.created_at)
+                    ),
+                )
                 for x in s.scalars(
                     select(Submission)
                     .where(Submission.workspace_id == ws.id)

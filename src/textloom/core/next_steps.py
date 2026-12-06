@@ -118,6 +118,9 @@ class SubmissionState(_M):
     proposal_id: str
     status: str
     candidates: int = 0
+    model: str = ""
+    #: Applied in Lakeloom after the workspace's ontology was last loaded (G6, ADR 0030).
+    applied_after_load: bool = False
 
 
 class LanguageState(_M):
@@ -831,7 +834,9 @@ def detect_g5(ws: WorkspaceState, _t: GuideThresholds) -> list[Step]:
 
 
 def detect_g6(ws: WorkspaceState, _t: GuideThresholds) -> list[Step]:
-    """G6 (tier 2): Lakeloom proposals from this workspace waiting for someone."""
+    """G6: Lakeloom proposals from this workspace waiting for someone (tier 2), or applied
+    since the ontology was last loaded (tier 3: reload it so the new terms are recognised;
+    G8 compares releases, and applying a proposal publishes none)."""
     steps: list[Step] = []
     drafts = [s for s in ws.submissions if s.status == "draft"]
     waiting = [s for s in ws.submissions if s.status == "submitted"]
@@ -869,6 +874,35 @@ def detect_g6(ws: WorkspaceState, _t: GuideThresholds) -> list[Step]:
                 tool="lakeloom:get_proposal",
                 args={"proposal_id": changes[0].proposal_id},
                 evidence={"proposals": [s.proposal_id for s in changes]},
+            )
+        )
+    applied = [s for s in ws.submissions if s.status == "applied" and s.applied_after_load]
+    if applied:
+        from_lakeloom = ws.ontology.kind == "lakeloom"
+        steps.append(
+            Step(
+                id="G6-reload-after-applied",
+                signal="G6",
+                title="Your proposals were approved in Lakeloom: reload the ontology",
+                why=(
+                    "A reviewer applied proposals from this workspace. Reload the ontology so "
+                    "the new terms and synonyms are recognised in the next run (then preview "
+                    "again); the candidates they came from will not be suggested again."
+                    if from_lakeloom
+                    else "A reviewer applied proposals from this workspace in Lakeloom, but "
+                    "this workspace reads its ontology from a file or Git release. Ask the "
+                    "operator to publish the updated model there; the guide then suggests "
+                    "reloading it."
+                ),
+                tier=3,
+                impact="high",
+                effort=1,
+                who="run" if from_lakeloom else "operator",
+                reach=sum(s.candidates for s in applied) or len(applied),
+                tool="load_ontology" if from_lakeloom else None,
+                args={"workspace": ws.name} if from_lakeloom else {},
+                evidence={"proposals": [s.proposal_id for s in applied]},
+                actionable=from_lakeloom,
             )
         )
     if waiting:

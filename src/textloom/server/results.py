@@ -64,10 +64,16 @@ def typed_errors[**P](
 
     @functools.wraps(fn)
     async def wrapper(*args: P.args, **kwargs: P.kwargs) -> CallToolResult:
-        try:
-            return await fn(*args, **kwargs)
-        except TextloomError as exc:
-            _log.info("tool %s failed: %s", fn.__name__, exc.code)
-            return error(exc)
+        from textloom import tracing
+
+        with tracing.span("mcp.tool", tool=fn.__name__) as current:  # NFR-OPS-01
+            try:
+                result = await fn(*args, **kwargs)
+            except TextloomError as exc:
+                _log.info("tool %s failed: %s", fn.__name__, exc.code)
+                tracing.set_attributes(current, outcome="error", error_code=exc.code)
+                return error(exc)
+            tracing.set_attributes(current, outcome="ok")
+            return result
 
     return wrapper

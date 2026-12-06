@@ -126,6 +126,15 @@ def report_markdown(job: Job) -> str:
         if langs.get("fallback_languages"):
             fallback = ", ".join(langs["fallback_languages"])
             lines.append(f"- Read without a language pack (fallback): {fallback}")
+    odd = cast(dict[str, int], r.get("instruction_like_passages") or {})
+    if odd:
+        lines += ["", "## Passages that read like instructions to an AI", ""]
+        lines.append(
+            f"{sum(odd.values())} passage(s) in {len(odd)} document(s) read like instructions "
+            "to an AI system. They stay quoted data; no vocabulary was taken from them. Check "
+            "where these documents come from."
+        )
+        lines += [f"- {uri}: {n}" for uri, n in list(odd.items())[:20]]
     if r.get("coverage_by_class"):
         lines += ["", "## Coverage by class", ""]
         lines += [f"- {_short(k)}: {v}" for k, v in list(r["coverage_by_class"].items())[:20]]

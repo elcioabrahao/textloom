@@ -18,6 +18,7 @@ from importlib.metadata import entry_points
 from pathlib import Path
 from typing import Any, ClassVar, Protocol
 
+from textloom import tracing
 from textloom.config import LicencePolicy
 from textloom.documents import ParsedDocument
 from textloom.errors import NotFoundError, UpstreamUnavailableError, ValidationError
@@ -271,7 +272,9 @@ class Pipeline:
             )
         for stage in self.stages:
             t0 = time.perf_counter()
-            stage.run(ctx)
+            with tracing.span("pipeline.stage", stage=stage.name) as current:  # NFR-OPS-01
+                stage.run(ctx)
+                tracing.set_attributes(current, mentions=len(ctx.mentions), facts=len(ctx.facts))
             ctx.timings[stage.name] = ctx.timings.get(stage.name, 0.0) + (time.perf_counter() - t0)
         ctx.facts.sort(key=lambda f: (f.status, f.id))
         return ctx

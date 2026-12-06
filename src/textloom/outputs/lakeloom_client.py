@@ -13,6 +13,7 @@ from typing import Any, cast
 
 import httpx
 
+from textloom import tracing
 from textloom.config import Settings
 from textloom.errors import ForbiddenError, UpstreamUnavailableError, ValidationError
 
@@ -174,7 +175,9 @@ class LakeloomSession:
             raise ForbiddenError(
                 "Textloom never reviews proposals", hint="A human reviewer approves in Lakeloom."
             )
-        result = await self._client.call_tool(self._tools.get(key, key), args)
+        with tracing.span("lakeloom.call", tool=key) as current:  # NFR-OPS-01
+            result = await self._client.call_tool(self._tools.get(key, key), args)
+            tracing.set_attributes(current, is_error=bool(result.is_error))
         data = dict(result.structured_content or {})
         if result.is_error:
             text = "".join(getattr(c, "text", "") for c in result.content)

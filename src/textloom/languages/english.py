@@ -113,7 +113,23 @@ ENGLISH = EnglishPack(
         (
             "other most more many every popular classic typical common good great best new old "
             "long short small large big very certain various several same different similar "
-            "main whole entire little own almost such some any each few"
+            "main whole entire little own almost such some any each few previous prior above "
+            "following next last first second third final initial further additional general"
+        ).split()
+    ),
+    generic_nouns=frozenset(
+        (
+            # Things, parts and quantities of anything.
+            "thing something anything everything nothing one way part kind type sort lot "
+            "number amount example case point fact idea aspect matter detail feature level "
+            "form use need issue problem question answer result reason purpose end side top "
+            "bottom front back area range set group couple pair piece bit deal variety "
+            # Time and people in general.
+            "time year day week month moment while people person man woman someone everyone "
+            # Discourse about the text itself.
+            "document text sentence paragraph page section chapter word note information "
+            "data instruction step look list item content message summary introduction "
+            "conclusion title heading table figure reference"
         ).split()
     ),
     pronouns=frozenset("it he she they him her them".split()),

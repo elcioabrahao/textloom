@@ -27,6 +27,7 @@ from typing import Any, Protocol, cast
 import httpx
 from pydantic import BaseModel
 
+from textloom import tracing
 from textloom.errors import RateLimitedError, UpstreamUnavailableError, ValidationError
 
 DEFAULT_LLM_MODEL = "deepseek/deepseek-v4-flash"
@@ -99,6 +100,18 @@ def _list(value: object) -> list[Any]:
 
 
 def _post(client: httpx.Client, url: str, payload: dict[str, Any]) -> dict[str, Any]:
+    with tracing.span("llm.request", model=str(payload.get("model", ""))) as current:
+        data = _post_untraced(client, url, payload)
+        usage = _obj(data.get("usage"))
+        tracing.set_attributes(
+            current,
+            input_tokens=int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0),
+            output_tokens=int(usage.get("completion_tokens") or usage.get("output_tokens") or 0),
+        )
+        return data
+
+
+def _post_untraced(client: httpx.Client, url: str, payload: dict[str, Any]) -> dict[str, Any]:
     try:
         resp = client.post(url, json=payload)
     except httpx.HTTPError as exc:

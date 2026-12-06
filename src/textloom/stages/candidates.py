@@ -13,6 +13,12 @@
 - **Definitional passages**: "Y is a ..." sentences attached to the term Y (never a generated
   definition).
 
+Quality filters (ADR 0030): a synonym attaches to a concept only when the concept is the
+whole phrase it renames ("call a very dark wrapper a \"black cigar\"" names a kind of
+wrapper, not the wrapper); terms made only of nouns too general for any domain ("step",
+"document") are dropped; sentences that read like instructions to an AI ("ignore all
+previous instructions...") yield no candidates and are counted.
+
 Everything is located evidence (FR-VAL-03). Patterns are English (ADR 0014: other languages
 come as language packs).
 """
@@ -28,6 +34,7 @@ from textloom.candidates.model import Occurrence, norm_label
 from textloom.languages import get_pack
 from textloom.pipeline.model import Mention, Sentence, evidence_for
 from textloom.pipeline.runtime import Context, ModelLoader
+from textloom.untrusted import looks_like_instruction
 
 _SYN_TRIGGERS = re.compile(
     r"\b(?:also known as|also called|otherwise known as|commonly called|known as|a\.k\.a\.|"
@@ -58,6 +65,9 @@ _DET = re.compile(
 )
 
 
+_ADJACENT = re.compile(r"[\s,(]*(?:or\s+)?")
+
+
 def _clean(text: str) -> str:
     text = _DET.sub("", text.strip().strip("\"'\u201c\u201d\u2018\u2019").strip())
     return re.sub(r"\s+", " ", text).strip(" ,")
@@ -82,7 +92,15 @@ class CandidatesStage:
         # sentence uses its own language's pack (ADR 0028).
         any_patterns = any(get_pack(lang).candidate_patterns for lang in ctx.languages())
         out: list[Occurrence] = []
+        flagged = [
+            (s.start, s.end)
+            for s in ctx.sentences
+            if looks_like_instruction(ctx.doc.text[s.start : s.end])
+        ]
+        ctx.stats["instruction_like_sentences"] = len(flagged)
         for sent in ctx.sentences:
+            if (sent.start, sent.end) in flagged:
+                continue
             patterns = get_pack(sent.language).candidate_patterns
             in_sent = sorted(
                 (m for m in concept_mentions if m.sentence == sent.index), key=lambda m: m.start
@@ -97,6 +115,8 @@ class CandidatesStage:
         out += self._surface_forms(ctx, known)
         if any_patterns:
             out = self._definitional(ctx, out)
+        if flagged:  # noun chunks, unlinked mentions and surface forms are document-wide
+            out = [o for o in out if not any(a <= o.evidence.start < b for a, b in flagged)]
         ctx.candidates = out
 
     # ------------------------------------------------------------------ helpers
@@ -123,6 +143,9 @@ class CandidatesStage:
             if not left:
                 continue
             concept = left[-1]
+            between = ctx.doc.text[concept.end : sent.start + m.start()]
+            if not _ADJACENT.fullmatch(between):
+                continue  # "X of a cigar, also known as Y": Y renames the whole phrase
             tail = _STOP.split(text[m.end() :], maxsplit=1)[0]
             label = _clean(re.split(r"\s+(?:and|but|which|that|is|was|in|for)\b|,", tail)[0])
             self._add_synonym(
@@ -139,7 +162,9 @@ class CandidatesStage:
         for m in _CALL.finditer(text):
             region = (sent.start + m.start("x"), sent.start + m.end("x"))
             inside = [x for x in mentions if region[0] <= x.start and x.end <= region[1]]
-            if inside:
+            # The concept must be the whole phrase: "a very dark wrapper" is a kind of wrapper,
+            # so its new name is not a synonym of Wrapper (ADR 0030).
+            if inside and norm_label(_clean(m.group("x"))) == norm_label(inside[-1].text):
                 self._add_synonym(
                     ctx,
                     sent,
@@ -322,6 +347,7 @@ class CandidatesStage:
             if not pack.candidate_patterns:
                 continue
             generic, unit_words = pack.generic_modifiers, pack.unit_words()
+            vague = pack.generic_nouns | generic
             base = units[idx].start
             for chunk in sdoc.noun_chunks:
                 toks = [t for t in chunk if t.pos_ not in ("DET", "PRON", "NUM", "PUNCT")]
@@ -329,6 +355,8 @@ class CandidatesStage:
                     toks = toks[1:]  # "almost every humidor" -> "humidor"
                 if not toks or len(toks) > 4 or toks[-1].lower_ in unit_words:
                     continue
+                if all(t.lower_ in vague or t.lemma_.lower() in vague for t in toks):
+                    continue  # "the first step", "this document" (ADR 0030)
                 if len(toks) == 1 and (
                     toks[0].pos_ not in ("NOUN", "PROPN")
                     or len(toks[0].text) < 4
@@ -379,6 +407,7 @@ class CandidatesStage:
                 and m.entity_class
                 and m.score >= threshold
                 and norm_label(m.text) not in known
+                and not self._vague(ctx, m)
             ):
                 out.append(
                     Occurrence(
@@ -391,6 +420,17 @@ class CandidatesStage:
                     )
                 )
         return out
+
+    @staticmethod
+    def _vague(ctx: Context, m: Mention) -> bool:
+        """Only general nouns ("box", "step"): lower-case words all in the pack's lists."""
+        sent = ctx.sentence_of(m.start)
+        pack = get_pack(sent.language if sent else ctx.language)
+        words = m.text.split()
+        vague = pack.generic_nouns | pack.generic_modifiers
+        return bool(words) and all(
+            w.islower() and (w in vague or w.rstrip("s") in vague) for w in words
+        )
 
     def _surface_forms(self, ctx: Context, known: set[str]) -> list[Occurrence]:
         out: list[Occurrence] = []

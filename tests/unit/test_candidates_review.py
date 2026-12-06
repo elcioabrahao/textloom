@@ -14,7 +14,7 @@ from mcp.client import Client
 from mcp.server.mcpserver import MCPServer
 from mcp_types import CallToolResult, TextContent
 
-from tests.conftest import MakeSettings, iri
+from tests.conftest import SYNONYM_DOC, MakeSettings, iri
 from textloom.candidates.aggregate import CorpusStats, aggregate
 from textloom.candidates.model import Occurrence
 from textloom.core import jobs, review
@@ -219,6 +219,7 @@ async def test_m2_exit_gate_flow_to_maintain(
     """Follow the guide: job -> candidates -> review -> drafts in Lakeloom -> submitted ->
     (human approves in Lakeloom) -> maintain. Textloom never reviews."""
     server, services, fake = m2
+    (bucket / "06-shades.txt").write_text(SYNONYM_DOC, encoding="utf-8")
     async with Client(server) as client:
         await call(client, "register_corpus", {"name": "docs", "uris": [f"file://{bucket}/"]})
         await call(
@@ -241,7 +242,10 @@ async def test_m2_exit_gate_flow_to_maintain(
         by_label = {c["label"]["untrusted_text"]: c for c in cands["candidates"]}
         assert "torpedo" in by_label  # FR-CAN-01 + FR-CAN-05: a defined new term
         assert by_label["torpedo"]["definitional_passages"]
-        assert "black cigar" in by_label  # FR-CAN-02 synonym pattern
+        assert by_label["oscuro"]["kind"] == "synonym"  # FR-CAN-02 "(or Y)" pattern
+        assert by_label["oscuro"]["concept"] == iri("Maduro")
+        # "call a very dark wrapper a \"black cigar\"": a kind of wrapper, not a synonym.
+        assert "black cigar" not in by_label
         assert "Maduro" not in by_label  # known labels are never candidates
 
         bad = await call(
@@ -249,7 +253,7 @@ async def test_m2_exit_gate_flow_to_maintain(
             "mark_candidates",
             {
                 "workspace": "w",
-                "marks": [{"candidate": by_label["black cigar"]["key"], "mark": "rejected"}],
+                "marks": [{"candidate": by_label["oscuro"]["key"], "mark": "rejected"}],
             },
         )
         assert bad["error"] == "validation_error"  # a rejection needs a reason

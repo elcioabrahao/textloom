@@ -168,6 +168,8 @@ Help the user send the accepted suggestions of workspace {workspace} to Lakeloom
 4. Tell the user who acts next: a reviewer in Lakeloom (`list_pending_reviews` /
    `review_proposal` there). Offer `get_submissions` with `refresh: true` to follow the state
    (draft, submitted, changes_requested, applied, rejected).
+5. Once a proposal is `applied`, offer to reload the ontology (`load_ontology` with the
+   workspace) so the approved terms are recognised, then preview again.
 """
 
 EXPLAIN_FACT = """\
