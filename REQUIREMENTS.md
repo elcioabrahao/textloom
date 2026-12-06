@@ -47,7 +47,9 @@ documents using an existing ontology as the guide for NLP tools**.
   generation alone.
 - **Output:** (a) **facts**: instances of the ontology, each with located textual evidence and
   provenance; (b) **vocabulary candidates**: new terms, synonyms, hierarchy and associative
-  relations, which are sent to Lakeloom as draft proposals for human review.
+  relations, reviewed by a person and then delivered as an ontology patch (SKOS/Turtle) or,
+  optionally, sent to Lakeloom as draft proposals. Facts are exported in standard formats
+  (Turtle, JSON-LD, CSV) with a Markdown report. Lakeloom is optional (ADR 0029).
 - **Interface:** an MCP server (for AI assistants and agents) with a **guided workflow** that
   tells the user, step by step and in plain language, what to do next. A CLI exists for
   operators and CI. There is no UI.
@@ -161,10 +163,14 @@ flowchart TB
    last profile change.
 3. **Extract.** `start_extraction_job` (two-call confirm with a cost estimate) → workers run
    the pipeline per document, resumable → `get_job` reports progress.
-4. **Review.** `list_facts`, `list_candidates`, `get_evidence`; the user marks candidates
-   (`mark_candidates`) through the `review_candidates` prompt.
-5. **Submit.** `submit_to_lakeloom` turns accepted candidates into Lakeloom draft proposals
-   (via Lakeloom's MCP tools); the user submits and a human reviewer approves in Lakeloom.
+4. **Review.** `list_facts`, `list_candidates`, `get_evidence`; the user decides on flagged
+   facts (`mark_facts`) and marks candidates (`mark_candidates`) through the `review_facts`
+   and `review_candidates` prompts.
+5. **Deliver.** The guide asks where results go. Facts and the report are exported in
+   standard formats (`export_results`). Accepted candidates either become an ontology patch
+   and local synonyms (`deliver_candidates_locally`, no Lakeloom) or Lakeloom draft
+   proposals (`submit_to_lakeloom`); in Lakeloom the user submits and a human reviewer
+   approves.
 6. **Refresh.** When Lakeloom publishes a new release, or documents change, the guide
    recommends recompiling the profile and re-running only what changed.
 7. **Evaluate.** `run_benchmark` and `compare_runs` measure the pipeline on registered
@@ -253,6 +259,7 @@ of steps with the tool and arguments to call when the user agrees.
 | FR-VAL-01 | MUST | Every fact is checked against domain, range, cardinality and disjointness, and against the SHACL shapes (pySHACL) before it is listed as valid. |
 | FR-VAL-02 | MUST | Invalid facts are kept in a `rejected` set with the violated rule, for analysis and for the guide. |
 | FR-VAL-03 | MUST | No fact or candidate exists without at least one located piece of evidence. |
+| FR-VAL-04 | MUST | A human principal decides on facts (`mark_facts`): `accepted` makes a `needs_review` fact valid, `rejected` (with a reason) drops any fact. Decisions are kept by the stable fact ID across jobs, applied by `list_facts` and every export, and shown in them (ADR 0029). |
 
 ### 6.6 Vocabulary candidates (FR-CAN)
 
@@ -276,6 +283,9 @@ of steps with the tool and arguments to call when the user agrees.
 | FR-OUT-05 | SHOULD | Track submissions: Lakeloom proposal ID and state (`draft`, `submitted`, `changes_requested`, `applied`, `rejected`), polled through `get_proposal`, so the guide can show what is waiting for whom. |
 | FR-OUT-06 | SHOULD | A job report in Markdown for the agent: coverage per class, facts by confidence band, rejected facts by rule, top candidates, cost and time. |
 | FR-OUT-07 | MAY | Push facts to a triple store through the SPARQL 1.1 Graph Store Protocol, one named graph per job. |
+| FR-OUT-08 | MUST | Facts also as CSV (one row per fact: labels, status, review decision, document, page, offsets, quoted passage) and the job report as Markdown through `export_results`; spreadsheet formulas in cells are neutralised (ADR 0029). |
+| FR-OUT-09 | MUST | Accepted candidates can be delivered **without Lakeloom** (`deliver_candidates_locally`): an ontology patch in SKOS/Turtle (new concepts in the ontology's namespace, `skos:altLabel`, `skos:broader`, `skos:related`, the source passage of each change in `skos:editorialNote`, no definitions) written to an export destination, and accepted synonyms added to the workspace's local synonyms. Recorded like a submission (`model = local`, `applied`). |
+| FR-OUT-10 | MUST | Lakeloom is optional. Every deliverable except Lakeloom drafts is produced without it; a built-in `local` export destination (`TEXTLOOM_EXPORT_DIR`) always exists; the guide asks where accepted vocabulary goes (Lakeloom or local) and follows the answer (ADR 0029). |
 
 ### 6.8 Licence policy (FR-LIC)
 
@@ -295,7 +305,7 @@ the tool and arguments to call **only after the user agrees**.
 | ID | Level | Requirement |
 | --- | --- | --- |
 | FR-GDE-01 | MUST | `get_next_steps(workspace?, goal?, limit?)` returns the workspace's **stage**, up to `limit` (default 5) **ranked steps** and the **deliverables** readiness. Without a workspace it returns the setup steps (connect an ontology, register a corpus, create a workspace) and lists existing workspaces. |
-| FR-GDE-02 | MUST | Stages: `setup` (no workspace or incomplete), `calibrate` (profile ready, no preview since the last profile or pipeline change), `extract` (ready to run, or a job running/failed), `review` (results with unmarked candidates or `needs_review` facts), `submit` (accepted candidates not yet in Lakeloom, or proposals waiting), `maintain` (everything processed; watch for new documents, new ontology releases, regressions). Stage detection is a pure function of the gathered state. |
+| FR-GDE-02 | MUST | Stages: `setup` (no workspace or incomplete), `calibrate` (profile ready, no preview since the last profile or pipeline change), `extract` (ready to run, or a job running/failed), `review` (results with unmarked candidates or `needs_review` facts), `submit` (accepted candidates not yet delivered to Lakeloom or locally, or proposals waiting), `maintain` (everything processed; watch for new documents, new ontology releases, regressions). Stage detection is a pure function of the gathered state. |
 | FR-GDE-03 | MUST | Each step has: `id`, `title` and `why` in business language (no NLP jargon unless the user uses it), `tier`, `impact` (high/medium/low), `effort` (1–3), `who` (`run`, `review`, `submit`, `operator`), `reach`, `tool` and `args` to call, `evidence` (the numbers behind it), `actionable` (false when the step is for someone else, e.g. an operator or a Lakeloom reviewer). |
 | FR-GDE-04 | MUST | Ranking: a lower `tier` always wins (1 blockers, 2 flow in progress, 3 changes in sources, 4 quality gaps); inside a tier, actionable steps first, then the higher `impact × log2(1 + reach) / effort`, then `id`. The output is deterministic for the same state. |
 | FR-GDE-05 | MUST | Signals (initial set; each a separate, unit-tested detector): |
@@ -306,9 +316,9 @@ the tool and arguments to call **only after the user agrees**.
 | G2 | 1 | Corpus references outside allowed buckets, or credentials failing | Operator fixes configuration (not actionable for the agent) |
 | G3 | 1 | A job failed or more than a threshold of documents failed to parse | Inspect failures (`get_job`), retry (`start_extraction_job` with `only_failed`) |
 | G4 | 2 | A job is running | Wait or check progress (`get_job`) |
-| G5 | 2 | Accepted candidates not yet sent to Lakeloom | Send them as drafts (`submit_to_lakeloom`) |
+| G5 | 2 | Accepted candidates not yet delivered where the user chose (G16) | Lakeloom drafts (`submit_to_lakeloom`), or a local patch and synonyms (`deliver_candidates_locally`); if Lakeloom was chosen but is not configured, offer local |
 | G6 | 2 | Lakeloom proposals from this workspace in `changes_requested` or waiting for a reviewer | Revise, or tell the user who must act (not actionable when it is a reviewer) |
-| G7 | 2 | Unmarked candidates or `needs_review` facts | Review with the specialist (`review_candidates` prompt / `list_candidates`) |
+| G7 | 2 | Unmarked candidates or `needs_review` facts without a decision | Review with the specialist (`review_candidates` / `review_facts` prompts; `mark_candidates`, `mark_facts`) |
 | G8 | 3 | A newer ontology release exists at the source | Recompile the profile (`load_ontology`), then re-run only affected work |
 | G9 | 3 | Documents added, changed or removed since the last job | Refresh and process the delta (`refresh_corpus`, `start_extraction_job`) |
 | G10 | 3 | Profile or pipeline changed with no preview since | Preview on sample documents (`preview_extraction`) |
@@ -316,15 +326,17 @@ the tool and arguments to call **only after the user agrees**.
 | G12 | 4 | Low coverage: classes with no facts, documents with no facts | Check thresholds or the preset (`update_workspace`), or propose terms from candidates |
 | G13 | 4 | High rejection rate by validation for a rule or property | Explain the rule (`list_facts` with `status=rejected`); maybe an ontology gap |
 | G14 | 4 | No benchmark run for the current pipeline configuration, or a regression versus the previous run | `run_benchmark` / `compare_runs` |
+| G15 | 3–4 | Languages not asked yet, survey wanted, few labels in a corpus language, languages without a pack (ADR 0028) | Ask and record (`update_workspace`), `survey_languages` |
+| G16 | 2–3 | Where results go not asked yet; valid facts of the current job never exported (ADR 0029) | Ask Lakeloom or local and record `deliver_to` (`update_workspace`); `export_results` (CSV, Turtle, JSON-LD, Markdown report) |
 
 | ID | Level | Requirement |
 | --- | --- | --- |
 | FR-GDE-06 | MUST | `goal` filters tiers: `auto` (all), `setup`, `extract` (tiers 1, 3, 4), `review` (tiers 1, 2), `evaluate` (tier 4 and G14). |
-| FR-GDE-07 | MUST | **Deliverables readiness**: what the workspace can already hand to people, each `ready`, `partial` or `unavailable` with `why` and the tool that produces it: facts graph (Turtle/JSON-LD), candidate list (CSV for Lakeloom), coverage report, review summary, benchmark report. The guide offers deliverables early; the user need not finish the pipeline first. |
+| FR-GDE-07 | MUST | **Deliverables readiness**: what the workspace can already hand to people, each `ready`, `partial` or `unavailable` with `why` and the tool that produces it: facts graph (Turtle/JSON-LD/CSV), extraction report (Markdown), candidate list (CSV/JSON), ontology patch (SKOS/Turtle), coverage report, review summary, benchmark report. The guide offers deliverables early; the user need not finish the pipeline first. |
 | FR-GDE-08 | MUST | `get_next_steps` is read-only and never calls the tools it suggests. If a state source cannot be read (e.g. Lakeloom down), it is listed in `unavailable` and only its signals are skipped. |
 | FR-GDE-09 | MUST | Thresholds of every signal are configurable, with defaults documented next to the detector. |
 | FR-GDE-10 | MUST | Every tool result that changes state ends with a one-line `next` hint (the top step after the change) so the agent can continue the conversation without another call. |
-| FR-GDE-11 | MUST | MCP prompts drive the guide: `start_here` (explain what Textloom does, call `get_next_steps`, walk the user through setup), `extract_from_corpus` (create/calibrate/run loop), `review_candidates` (walk a specialist through candidates in plain language with evidence, one decision at a time), `explain_fact` (why a fact was extracted and from where), `send_to_lakeloom` (submit and explain what happens next in Lakeloom). Each prompt instructs the agent to ask before calling any tool with side effects. |
+| FR-GDE-11 | MUST | MCP prompts drive the guide: `start_here` (explain what Textloom does, call `get_next_steps`, walk the user through setup), `extract_from_corpus` (create/calibrate/run loop), `review_candidates` (walk a specialist through candidates in plain language with evidence, one decision at a time), `review_facts` (the same for facts flagged for review), `deliver_results` (ask Lakeloom or local; export in standard formats), `explain_fact` (why a fact was extracted and from where), `send_to_lakeloom` (submit and explain what happens next in Lakeloom). Each prompt instructs the agent to ask before calling any tool with side effects. |
 | FR-GDE-12 | SHOULD | Explanations adapt to the caller's role: an `operator` sees configuration steps; a reviewer sees review steps first. |
 
 ### 6.10 Agent-first interaction (FR-AGT)
@@ -369,11 +381,13 @@ the tool and arguments to call **only after the user agrees**.
 | `start_extraction_job` | Start a job (two-call confirm with estimate) | job | `textloom:run` |
 | `get_job` / `cancel_job` | Progress, report, failures; cancel | read / write | `textloom:read` / `run` |
 | `list_facts` | Facts filtered by class, property, confidence, status, document | read | `textloom:read` |
+| `mark_facts` | A person's decision on facts: accept or reject with a reason (FR-VAL-04) | write (local) | `textloom:review` |
 | `get_evidence` | Evidence of a fact or candidate | read | `textloom:read` |
 | `list_candidates` / `mark_candidates` | Candidates; accept/reject/defer | read / write (local) | `textloom:read` / `textloom:review` |
 | `submit_to_lakeloom` | Draft proposals in Lakeloom (two-call confirm) | external | `textloom:submit` |
+| `deliver_candidates_locally` | Ontology patch (SKOS/Turtle) and local synonyms, without Lakeloom (two-call confirm; FR-OUT-09) | external | `textloom:submit` |
 | `get_submissions` | Lakeloom proposal states for this workspace | read | `textloom:read` |
-| `export_results` | Facts/candidates to an allowed destination (two-call confirm) | external | `textloom:run` |
+| `export_results` | Facts (Turtle, JSON-LD, CSV), report (Markdown), candidates (CSV, JSON) to `local` or another allowed destination (two-call confirm) | external | `textloom:run` |
 | `run_benchmark` / `compare_runs` | Evaluate and compare | job / read | `textloom:run` / `read` |
 
 ### 7.2 Resources
@@ -384,8 +398,8 @@ the tool and arguments to call **only after the user agrees**.
 
 ### 7.3 Prompts
 
-`start_here`, `extract_from_corpus`, `review_candidates`, `explain_fact`, `send_to_lakeloom`
-(FR-GDE-11).
+`start_here`, `extract_from_corpus`, `review_candidates`, `review_facts`, `deliver_results`,
+`explain_fact`, `send_to_lakeloom` (FR-GDE-11).
 
 ---
 

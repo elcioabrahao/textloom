@@ -5,7 +5,8 @@ files and text in your buckets, guided by the semantic model you already curate,
 to an AI assistant.**
 
 > **Status: M3 (release 0.1) in progress; nothing published yet.** Extraction, candidates,
-> the Lakeloom round trip, the guide, benchmarks and container images work. On the
+> local delivery in standard formats, the optional Lakeloom round trip, the guide, benchmarks
+> and container images work. On the
 > Text2KGBench CI subset the hybrid pipeline does not yet reach LLM-only F1 (see
 > [Quality](#quality)). "Textloom" is a working name.
 
@@ -31,9 +32,13 @@ organisation agreed on. Textloom turns this around:
   it came from.
 - **LLMs are optional referees, not the source.** An LLM can settle low-confidence cases,
   choosing only among options the extractors and the ontology allow.
-- **Humans decide.** New terms, synonyms and relations become draft proposals in
-  [Lakeloom](https://github.com/elcioabrahao/lakeloom), where only a human reviewer can
-  approve them.
+- **Humans decide.** A specialist accepts or rejects facts and new vocabulary, with the
+  evidence in front of them.
+- **Standard deliverables, Lakeloom optional.** Facts come out as CSV (for spreadsheets),
+  Turtle or JSON-LD (for a knowledge graph) and a Markdown report; accepted vocabulary as an
+  ontology patch in SKOS/Turtle that any ontology editor or repository can merge. With
+  [Lakeloom](https://github.com/elcioabrahao/lakeloom), accepted vocabulary can instead
+  become draft proposals there, where only a human reviewer can approve them.
 - **A guide at every step.** Ask the assistant *"what should I do next?"*: Textloom tells you
   where you are and the next steps, in plain language.
 - **Measured, not claimed.** Quality is reported on open benchmarks against LLM-only
@@ -46,10 +51,11 @@ flowchart LR
     U([You]) <--> A[AI assistant]
     A <-->|MCP| T[Textloom]
     T -->|reads| B[(Buckets\nPDF, DOCX, TXT)]
-    L[Lakeloom] -->|ontology release| T
-    T -->|draft proposals| L
-    R([Reviewer]) -->|approves| L
-    T -->|facts + evidence| G[(RDF export /\ntriple store)]
+    O[(Ontology:\nfile, Git or Lakeloom)] -->|release| T
+    T -->|facts: CSV, Turtle, JSON-LD\nreport: Markdown| E[(Export folder /\ntriple store)]
+    T -->|accepted vocabulary:\nSKOS patch| E
+    T -.->|optional: draft proposals| L[Lakeloom]
+    R([Reviewer]) -.->|approves| L
 ```
 
 1. The assistant calls `get_next_steps`; Textloom explains what is missing.
@@ -57,8 +63,11 @@ flowchart LR
    Lakeloom model). Textloom compiles the extraction profile and reports how well the
    ontology can guide extraction.
 3. You preview on a few documents, adjust, then run a job.
-4. You review facts and candidates with their evidence; accepted candidates go to Lakeloom
-   as drafts; a reviewer approves them there.
+4. You review facts and candidates with their evidence. The guide asks where results go:
+   **locally** (facts as CSV, Turtle or JSON-LD, the report as Markdown, accepted vocabulary
+   as a SKOS patch and as synonyms the next run uses), or accepted vocabulary to **Lakeloom**
+   as drafts that a reviewer approves there. Facts are exported in standard formats either
+   way.
 5. When documents or the ontology change, the guide tells you what to re-run.
 
 Every capability is an MCP tool (and a CLI command); there is no UI. Text read from documents
@@ -73,7 +82,8 @@ uv sync --extra nlp --group models        # Docling (PDF, DOCX), spaCy, GLiNER
 uv run textloom models download           # pinned model revisions into TEXTLOOM_MODEL_CACHE
 cp deploy/textloom.example.yaml textloom.yaml   # edit buckets and ontology sources
 export TEXTLOOM_CONFIG_FILE=textloom.yaml TEXTLOOM_DATABASE_URL=sqlite:///textloom.db \
-       TEXTLOOM_MODEL_CACHE=~/.cache/textloom/models TEXTLOOM_CACHE_DIR=.cache
+       TEXTLOOM_MODEL_CACHE=~/.cache/textloom/models TEXTLOOM_CACHE_DIR=.cache \
+       TEXTLOOM_EXPORT_DIR=./exports           # where results are written (destination "local")
 uv run textloom db-upgrade
 uv run textloom worker &                  # runs previews, jobs and benchmark runs
 uv run textloom serve                     # MCP over stdio
@@ -95,6 +105,10 @@ Add the server to your assistant, for example in an MCP client configuration:
 ```
 
 Then ask the assistant to use the `start_here` prompt, or *"what should I do next?"*.
+
+No Lakeloom is needed: leave the `lakeloom` section out of the configuration file, use a
+`file` or `git` ontology source, and results are written to `TEXTLOOM_EXPORT_DIR` (see
+[Results without Lakeloom](#results-without-lakeloom)).
 
 ### Development stack (Docker Compose)
 
@@ -129,9 +143,9 @@ first returns a preview and a `confirm_token`, the second (after the user agrees
 | setup | Configure an ontology source and a corpus, create a workspace | `load_ontology`, `register_corpus`, `create_workspace` |
 | calibrate | Preview on a few documents; adjust thresholds, synonyms, stop terms | `preview_extraction`, `update_workspace` |
 | extract | Run the pipeline over the corpus as a background job | `start_extraction_job`, `get_job` |
-| review | Check facts with their evidence; mark vocabulary candidates | `list_facts`, `get_evidence`, `list_candidates`, `mark_candidates` |
-| submit | Send accepted candidates to Lakeloom as drafts | `submit_to_lakeloom`, `get_submissions` |
-| maintain | Re-run when documents or the ontology change; export facts | `refresh_corpus`, `export_results` |
+| review | Decide on flagged facts with their evidence; mark vocabulary candidates | `list_facts`, `get_evidence`, `mark_facts`, `list_candidates`, `mark_candidates` |
+| submit | Deliver accepted candidates: a local ontology patch, or Lakeloom drafts | `deliver_candidates_locally`, `submit_to_lakeloom`, `get_submissions` |
+| maintain | Export results; re-run when documents or the ontology change | `export_results`, `refresh_corpus` |
 
 Pipeline presets (`create_workspace`, `update_workspace`):
 
@@ -151,6 +165,34 @@ Workspace options (`update_workspace(options=...)`):
 | `label_language` | `english` (default), `text` | Names given to the zero-shot models: the ontology's English labels (measured best in every language), or its labels in the text's language (ADR 0028) |
 | `multilingual` | `true`, `false` | The user's answer to the guide's question: are the documents in several languages, or not in English? |
 | `detect_languages_first` | `true`, `false` | Run `survey_languages` before the first extraction |
+| `deliver_to` | `local`, `lakeloom` | The user's answer to the guide's question: where accepted vocabulary goes (see below) |
+
+### Results without Lakeloom
+
+Textloom produces its deliverables on its own; Lakeloom is one possible destination for the
+reviewed vocabulary, not a requirement. The guide asks where results should go (G16) and
+records the answer as `deliver_to`:
+
+| Deliverable | Format | Tool |
+| --- | --- | --- |
+| Facts as a table: one row per fact, labels, review decision, document, page and quoted passage | CSV | `export_results` (`format: csv`) |
+| Facts as a knowledge graph with provenance (PROV-O) and evidence (W3C Web Annotation) | Turtle, JSON-LD | `export_results` (`format: turtle` / `jsonld`) |
+| Extraction report: documents, facts by status and confidence, coverage, rejections, languages | Markdown | `export_results` (`what: report`) |
+| Every vocabulary suggestion with its decision | CSV, JSON | `export_results` (`what: candidates`) |
+| Accepted vocabulary as an ontology patch: new `skos:Concept`s, `skos:altLabel`, `skos:broader`, `skos:related`, each with its source passage in `skos:editorialNote` | SKOS / Turtle | `deliver_candidates_locally` |
+| Accepted synonyms used by the next run | workspace local synonyms | `deliver_candidates_locally` (`apply_synonyms`) |
+| Accepted vocabulary as draft proposals a reviewer approves | Lakeloom | `submit_to_lakeloom` (`deliver_to: lakeloom`) |
+
+- Files go to an export destination: `local` (the folder `TEXTLOOM_EXPORT_DIR`) is always
+  available; the operator can add others (`exports` in the configuration file, any fsspec
+  URI such as `s3://`).
+- Facts flagged `needs_review` wait for a person: `mark_facts` accepts them (they become valid
+  and are exported) or rejects them with a reason. Decisions are kept across jobs and are
+  shown in the exports (`review` column, `tl:reviewDecision`).
+- The patch uses the ontology's own namespace for new concepts and the language of the
+  source document for labels; definitions are never written, they are left to the
+  specialist. Whoever maintains the ontology merges the patch (an editor, a Git commit).
+- CSV cells that a spreadsheet would read as formulas are neutralised.
 
 ### Documents in many languages
 
@@ -182,7 +224,7 @@ stated, ask for confirmation first).
 | Tool | Kind | What it does |
 | --- | --- | --- |
 | `get_next_steps` | read | The guide: stage, ranked next steps with tool and arguments, deliverables |
-| `get_server_info` | read | Version, stages, models and licences, buckets, presets, ontology sources, providers |
+| `get_server_info` | read | Version, stages, models and licences, buckets, presets, ontology sources, export destinations, providers (is Lakeloom configured) |
 | `list_workspaces` | read | All workspaces with preset and ontology source |
 | `get_workspace` | read | Status of a workspace: documents, profile, previews, jobs, review, submissions |
 | `create_workspace` | write | A workspace from a corpus, an ontology source and a preset |
@@ -197,15 +239,17 @@ stated, ask for confirmation first).
 | `survey_languages` | write | Detect the languages of every document (per paragraph) before extracting (two calls) |
 | `get_job` | read | Job status, failures with reasons, and the report |
 | `cancel_job` | write | Cancel a queued or running job |
-| `list_facts` | read | Facts by status, class, property, confidence or document |
+| `list_facts` | read | Facts by status, class, property, confidence or document, with people's decisions |
+| `mark_facts` | write | Record a human specialist's decision on facts: accept or reject with a reason (agents cannot decide) |
 | `get_evidence` | read | The located, quoted passage behind a fact and why it was accepted, flagged or rejected |
-| `export_results` | write | Facts as Turtle or JSON-LD with PROV-O and Web Annotation, to a configured destination (two calls) |
+| `export_results` | write | Facts as CSV, Turtle or JSON-LD (PROV-O, Web Annotation), the report as Markdown, candidates as CSV or JSON, to the `local` folder or another destination (two calls) |
 | `run_benchmark` | write | Queue a Text2KGBench run of one system (two calls) |
 | `compare_runs` | read | Two benchmark runs side by side |
 | `list_candidates` | read | New terms, synonyms, hierarchy and associations with support and marks |
 | `mark_candidates` | write | Record a human specialist's decisions (agents cannot mark) |
+| `deliver_candidates_locally` | write | Accepted candidates as an ontology patch (SKOS/Turtle) and local synonyms, without Lakeloom (two calls) |
 | `submit_to_lakeloom` | write | Accepted candidates become draft proposals in Lakeloom (two calls; never approves) |
-| `get_submissions` | read | State of the Lakeloom proposals created from a workspace |
+| `get_submissions` | read | Where accepted candidates went: Lakeloom proposals and their state, or local deliveries |
 
 ### Prompts
 
@@ -214,6 +258,8 @@ stated, ask for confirmation first).
 | `start_here` | What Textloom does; setup with the guide |
 | `extract_from_corpus` | Calibrate, run and follow a job, asking before each step |
 | `review_candidates` | Walk a specialist through candidates, one decision at a time |
+| `review_facts` | Walk a specialist through facts flagged for review, one decision at a time |
+| `deliver_results` | Ask Lakeloom or local; export facts, report and vocabulary in standard formats |
 | `send_to_lakeloom` | Create draft proposals and explain what happens next in Lakeloom |
 | `explain_fact` | Why a fact was extracted, from which passage, and how it was validated |
 
@@ -293,6 +339,7 @@ Models are not in the images: mount a volume at `/models` and fill it with
 | `TEXTLOOM_LAKELOOM_URL`, `TEXTLOOM_LAKELOOM_CLIENT_ID`, `TEXTLOOM_LAKELOOM_CLIENT_SECRET_FILE` | — | Lakeloom as agent principal |
 | `TEXTLOOM_STORE_TEXT` | `false` | Store derived text units (default: evidence passages only) |
 | `TEXTLOOM_CACHE_DIR` | `/data/cache` | Git checkouts of ontology releases |
+| `TEXTLOOM_EXPORT_DIR` | `/data/exports` | Folder of the built-in `local` export destination |
 | `TEXTLOOM_MAX_DOC_MB`, `TEXTLOOM_MAX_PAGES` | `100`, `2000` | Per-document limits |
 | `TEXTLOOM_GUIDE_MAX_STEPS` | `5` | Default `limit` of `get_next_steps` |
 | `TEXTLOOM_MODEL_CACHE` | `/models` | Hugging Face model cache (pinned revisions) |
@@ -333,12 +380,15 @@ Secrets come from the environment or `*_FILE`; they are never logged or returned
 - `ontology_sources`: `file` (a trusted local file), `git` (repository + tag; checked out
   into the cache; `tag_pattern` selects release tags) or `lakeloom` (model slug; read through
   Lakeloom's MCP resources).
-- `lakeloom`: endpoint, token URL and the mapping of Lakeloom tool and resource names.
+- `lakeloom` (optional): endpoint, token URL and the mapping of Lakeloom tool and resource
+  names. Without it, results are delivered locally.
 - `licences`: allowed licences (permissive by default); `opt_in` enables others and flags
   them in `get_server_info`. A model whose licence is not allowed is never loaded.
 - `parsing`: `native` PDF pipeline (no models, the default) or `standard` (layout model,
   ADR 0006).
-- `exports`: allowed export destinations (`name`, `uri`) for `export_results`.
+- `exports`: extra export destinations (`name`, `uri`) for `export_results` and
+  `deliver_candidates_locally`; `local` (`TEXTLOOM_EXPORT_DIR`) is always there unless an
+  entry named `local` replaces it.
 - `default_preset`: the preset the guide proposes for new workspaces (default `balanced`).
 - `guide`: thresholds of guide signals (G3, G9, G11, G12, G13, G14; see
   `src/textloom/core/next_steps.py`).

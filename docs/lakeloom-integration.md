@@ -1,7 +1,11 @@
 # Lakeloom integration
 
 Textloom and [Lakeloom](https://github.com/elcioabrahao/lakeloom) are separate services
-(ADR 0002). This page is the contract between them. Lakeloom names below were read from
+(ADR 0002). This page is the contract between them. **The integration is optional**
+(ADR 0029): without Lakeloom, Textloom reads the ontology from a file or a Git release,
+exports facts and reports in standard formats, and delivers accepted vocabulary as an
+ontology patch in SKOS/Turtle plus local synonyms. The guide asks each workspace which of the
+two deliveries the user wants (`deliver_to`). Lakeloom names below were read from
 Lakeloom's source on 2026-11-29 (v0.1.1, pre-1.0): **discover them with `tools/list` at
 runtime and map them in configuration**; never hard-code them.
 
