@@ -48,6 +48,11 @@ licences from the model card on Hugging Face. Re-verify when versions change.
 | pg8000 (Postgres driver; chosen over LGPL psycopg) | `postgres` | 1.31.8 | BSD-3-Clause |
 | scramp (pg8000 dependency) | `postgres` | 1.5.0 | MIT-0 |
 | asn1crypto (scramp dependency) | `postgres` | 1.5.1 | MIT |
+| opentelemetry-api, opentelemetry-sdk, opentelemetry-exporter-otlp-proto-http (traces, ADR 0030) | `otel` | 1.46.1 | Apache-2.0 |
+| opentelemetry-proto, opentelemetry-exporter-otlp-proto-common | `otel` | 1.46.1 | Apache-2.0 |
+| opentelemetry-semantic-conventions, opentelemetry-exporter-http-transport, opentelemetry-exporter-otlp-common | `otel` | 0.67b1 | Apache-2.0 |
+| protobuf (OTLP encoding) | `otel` | see `uv.lock` | BSD-3-Clause |
+| googleapis-common-protos (OTLP dependency) | `otel` | see `uv.lock` | Apache-2.0 |
 
 ## Libraries — cloud extra `textloom-kg[cloud]`
 

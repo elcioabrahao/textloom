@@ -317,7 +317,7 @@ the tool and arguments to call **only after the user agrees**.
 | G3 | 1 | A job failed or more than a threshold of documents failed to parse | Inspect failures (`get_job`), retry (`start_extraction_job` with `only_failed`) |
 | G4 | 2 | A job is running | Wait or check progress (`get_job`) |
 | G5 | 2 | Accepted candidates not yet delivered where the user chose (G16) | Lakeloom drafts (`submit_to_lakeloom`), or a local patch and synonyms (`deliver_candidates_locally`); if Lakeloom was chosen but is not configured, offer local |
-| G6 | 2 | Lakeloom proposals from this workspace in `changes_requested` or waiting for a reviewer | Revise, or tell the user who must act (not actionable when it is a reviewer) |
+| G6 | 2–3 | Lakeloom proposals from this workspace in `changes_requested` or waiting for a reviewer (tier 2); proposals applied since the ontology was last loaded (tier 3, ADR 0030) | Revise, or tell the user who must act (not actionable when it is a reviewer); reload the ontology (`load_ontology`) when it comes from Lakeloom, else ask the operator to publish it |
 | G7 | 2 | Unmarked candidates or `needs_review` facts without a decision | Review with the specialist (`review_candidates` / `review_facts` prompts; `mark_candidates`, `mark_facts`) |
 | G8 | 3 | A newer ontology release exists at the source | Recompile the profile (`load_ontology`), then re-run only affected work |
 | G9 | 3 | Documents added, changed or removed since the last job | Refresh and process the delta (`refresh_corpus`, `start_extraction_job`) |
@@ -427,7 +427,7 @@ the tool and arguments to call **only after the user agrees**.
 | NFR-DEP-02 | MUST | Offline mode: models downloaded at build time or into a cache volume, pinned by revision; no runtime downloads when `TEXTLOOM_ENV=production`. |
 | NFR-DEP-03 | MUST | `docker-compose.yml` for development: Textloom server + worker + MinIO (S3-compatible, with a sample corpus) + Keycloak; optional profile that also starts Lakeloom's dev stack. |
 | NFR-DEP-04 | MUST | Horizontal scaling: stateless MCP layer; workers take jobs through leases in the state store. SQLite mode is single-worker. |
-| NFR-OPS-01 | MUST | `/healthz`, `/readyz`; Prometheus `/metrics`; OpenTelemetry traces; metrics per stage (time, documents, facts, rejected, candidates). |
+| NFR-OPS-01 | MUST | `/healthz`, `/readyz`; Prometheus `/metrics`; OpenTelemetry traces (OTLP/HTTP, `otel` extra, standard `OTEL_*` variables; a job's worker spans continue the trace of the tool call that started it; no document text in attributes, ADR 0030); metrics per stage (time, documents, facts, rejected, candidates). |
 | NFR-PERF-01 | SHOULD | `balanced` preset on CPU (8 vCPU, 16 GB): ≥ 20 text-layer PDF pages per minute per worker. Target to be confirmed by the first benchmark and recorded in an ADR. |
 | NFR-PERF-02 | MUST | `get_next_steps` p95 < 1.5 s for workspaces up to 10,000 documents (state is pre-aggregated per job). |
 

@@ -74,7 +74,9 @@ flowchart LR
 5. When documents or the ontology change, the guide tells you what to re-run.
 
 Every capability is an MCP tool (and a CLI command); there is no UI. Text read from documents
-always comes back quoted and marked as untrusted data, never as instructions.
+always comes back quoted and marked as untrusted data, never as instructions. Passages that
+read like instructions to an AI ("ignore all previous instructions...") also yield no
+vocabulary suggestions and are listed in the job report.
 
 ## What you get, and when
 
@@ -374,6 +376,7 @@ Models are not in the images: mount a volume at `/models` and fill it with
 | `TEXTLOOM_JEV_MODEL`, `TEXTLOOM_JEV_BASE_URL` | `~typesafe/jev-latest`, `https://openrouter.ai/api` | Jev through OpenRouter (or `jev-latest` at `https://api.typesafe.ai` with `TYPESAFE_API_KEY`) |
 | `TEXTLOOM_BENCHMARK_DATA` | `benchmarks/data` | Where benchmark data is downloaded |
 | `OPENROUTER_API_KEY` / `OPENROUTER_API_KEY_FILE` | — | Key for OpenRouter |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME`, other `OTEL_*` | unset (tracing off) | OpenTelemetry trace export (needs the `otel` extra) |
 | `TYPESAFE_API_KEY` / `TYPESAFE_API_KEY_FILE` | — | Optional direct key for TypeSafe |
 
 Secrets come from the environment or `*_FILE`; they are never logged or returned by tools.
@@ -385,6 +388,13 @@ Secrets come from the environment or `*_FILE`; they are never logged or returned
   counters per stage (`textloom_stage_seconds_total`, `textloom_stage_documents_total`) and
   for documents, facts by status, rejections by rule, candidate occurrences, LLM tokens and
   previews. Scrape every worker.
+- **Traces** (OpenTelemetry, ADR 0030): install the `otel` extra (the images include it) and
+  set `OTEL_EXPORTER_OTLP_ENDPOINT`; `serve` and `worker` export spans over OTLP/HTTP with
+  the standard `OTEL_*` variables (`OTEL_SERVICE_NAME`, `OTEL_EXPORTER_OTLP_HEADERS`,
+  sampling). Spans: each MCP tool call, each job document (continuing the trace of the call
+  that started the job), parsing, each pipeline stage, Lakeloom and LLM calls. Attributes are
+  identifiers, counts and outcomes, never document text. Without the endpoint, tracing is
+  off.
 - **Languages** (ADR 0017): English is built in. Other languages are Python packages
   registered under the `textloom.languages` entry point (example: `packs/textloom-lang-pt`).
   Documents in a language without a pack are processed in fallback mode and listed in the
