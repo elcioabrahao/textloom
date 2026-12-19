@@ -36,7 +36,7 @@ jobs:
             suffix: gpu
             platforms: linux/amd64
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Free disk space (CUDA wheels are large)
         if: matrix.target != 'server'
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
